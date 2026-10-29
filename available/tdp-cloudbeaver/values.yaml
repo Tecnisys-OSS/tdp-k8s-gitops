@@ -313,7 +313,7 @@ tdp-cloudbeaver:
     # Secret containing PostgreSQL admin (postgres user) password
     # Used by the database creation job
     postgresSecret:
-      name: ""               # Name of Secret containing postgres admin password
+      name: ""               # Name of Secret containing postgres admin password (tdp-postgresql chart: tdp-postgresql-auth)
       key: "postgres-password"  # Key in Secret
     
     # Optional: Create Secret for CloudBeaver database user via Helm
@@ -333,11 +333,11 @@ tdp-cloudbeaver:
 externalServices:
   postgresql:
     # Release name of the PostgreSQL chart (if deployed via Helm in the same cluster)
-    # Example: "tdp-postgresql-project"
+    # Example: "tdp-postgresql"
     releaseName: ""
     
     # Namespace where PostgreSQL is deployed
-    # Example: "tdp-project"
+    # Example: "tdp"
     namespace: ""
     
     # Full host (use this if not using releaseName/namespace)
@@ -402,7 +402,8 @@ TDP-Settings:
       enabled: false
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

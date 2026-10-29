@@ -66,7 +66,6 @@ tdp-spark:
     fs.s3a.block.size: "128M"
     fs.s3a.multipart.size: "104857600"
     # Thread pool and timeout settings as plain numbers (milliseconds)
-    # Required because hadoop-aws 3.3.4 cannot parse time suffixes like "60s"
     fs.s3a.connection.establish.timeout: "5000"
     fs.s3a.connection.timeout: "200000"
     fs.s3a.connection.request.timeout: "0"
@@ -82,7 +81,9 @@ tdp-spark:
     fs.s3a.retry.throttle.interval: "500"
     fs.s3a.readahead.range: "65536"
     fs.s3a.attempts.maximum: "20"
-    # Force AWS SDK v1 credential provider (hadoop-aws 3.3.4 doesn't have SDK v2 classes)
+    # Keys from fs.s3a.access.key/fs.s3a.secret.key above, or from
+    # AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY in the pod env (Spark copies them
+    # into those two keys)
     fs.s3a.aws.credentials.provider: "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider"
 
   # Custom spark configuration for the wrapper chart to generate a ConfigMap
@@ -140,24 +141,40 @@ tdp-spark:
   # Optional library dependencies (example used by some integration scenarios)
   extraLibraries: []
 
-  # Optional feature configuration blocks (kept in values.yaml as a single source of truth)
+  # Jars bundled in spark.image (update together with its tag). The chart puts
+  # them on the driver and executor classpath (spark.driver/executor.
+  # extraClassPath, unless tdp-spark.customSparkConfig.properties sets one):
+  # s3 always, iceberg and delta when those features are enabled. Nothing is
+  # downloaded at run time. Only the Iceberg runtime jar is listed on purpose:
+  # the image's unshaded iceberg-spark jar breaks writes next to it. The S3A
+  # connector (hadoop-aws 3.4.1, Spark 4's Hadoop) lives in
+  # optional-jars/iceberg and serves Delta Lake too.
+  bundledJars:
+    s3:
+      - /opt/bitnami/spark/optional-jars/iceberg/hadoop-aws-3.4.1.jar
+      - /opt/bitnami/spark/optional-jars/iceberg/aws-sdk-bundle-2.42.14.jar
+    iceberg:
+      - /opt/bitnami/spark/optional-jars/iceberg/iceberg-spark-runtime-4.0_2.13-1.10.1.jar
+    delta:
+      - /opt/bitnami/spark/optional-jars/delta/delta-spark_2.13-4.0.1.jar
+      - /opt/bitnami/spark/optional-jars/delta/delta-storage-4.0.1.jar
+
+  # Delta Lake: adds the Delta jars, the Delta SQL extension and the Delta
+  # catalog (spark_catalog) to spark-defaults.conf. Tables can be used by path
+  # (delta.`s3a://...`) or by name, registered in the Hive Metastore.
   deltaLake:
     enabled: false
-    version: "<delta-version>"
-    sparkVersion: "<spark-version>"
+    # Hive Metastore for Delta tables registered by name. Empty: the Iceberg
+    # catalog's uri when tdp-spark.iceberg is enabled, otherwise no metastore
+    # (Delta tables by path only).
+    metastoreUri: ""
     storage:
-      type: "s3"
-      endpoint: "<s3-endpoint>"
+      # S3 endpoint of the warehouse; tdp-spark.iceberg.storage.endpoint wins
+      # when Iceberg is enabled too
+      endpoint: "http://tdp-ozone-s3g-rest.tdp.svc.cluster.local:9878"
       pathStyleAccess: true
+      # spark.sql.warehouse.dir: location of managed tables
       warehouse: "s3a://warehouse/delta"
-    maintenance:
-      enabled: false
-      schedule: "0 2 * * *"
-      operations: []
-      vacuum:
-        retentionHours: 168
-      optimize:
-        zOrderEnabled: false
 
   # Single source of truth for the Iceberg/Hive-Metastore/S3 warehouse
   # connection: templates/custom-spark-configmap.yaml renders these into
@@ -171,25 +188,19 @@ tdp-spark:
     catalog:
       name: "iceberg"
       type: "hive"
-      uri: "thrift://tdp-hive-metastore.tdp-project.svc.cluster.local:9083"
+      uri: "thrift://tdp-hive-metastore-metastore.tdp.svc.cluster.local:9083"
       warehouse: "s3a://warehouse/hive"
       defaultNamespace: "default"
     storage:
       type: "s3"
-      endpoint: "<s3-endpoint>"
+      endpoint: "http://tdp-ozone-s3g-rest.tdp.svc.cluster.local:9878"
       region: "us-east-1"
       pathStyleAccess: true
-    # Pre-created Secret with AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
-    # Consumed by both the JVM side (Hadoop's EnvironmentVariableCredentialsProvider
-    # and Iceberg S3FileIO's default AWS credential chain both read these same
-    # env vars — no explicit key/secret is written into spark-defaults.conf)
-    # and Python (PyIceberg/DuckDB/boto3), via spark.master/worker.extraEnvVarsSecret
-    # below — that field's value must match this name.
+    # Spark reads the S3 keys from tdp-spark.hadoopConfig. Python libraries
+    # in the same pods (PyIceberg/DuckDB/boto3) read AWS_ACCESS_KEY_ID /
+    # AWS_SECRET_ACCESS_KEY: to give them the keys, set
+    # spark.master/worker.extraEnvVarsSecret to a Secret with those two keys.
     credentialsSecret: "<credentials-secret-name>"
-    maintenance:
-      enabled: false
-      schedule: "0 2 * * *"
-      operations: []
 
 spark:
   enabled: true
@@ -210,7 +221,7 @@ spark:
     # "tdp-dev" in production refs). Empty registry = no prefix.
     registry: ""
     repository: registry.tecnisys.com.br/tdp/images/spark
-    tag: 4.0.2-2
+    tag: 4.0.2-3
     pullPolicy: IfNotPresent
     pullSecrets:
       - tdp-registry
@@ -376,11 +387,10 @@ spark:
           - ReadWriteMany
         size: 10Gi
         mountPath: /opt/bitnami/spark/spark-events
-    # Classpath added to the History Server pod's JVMs (SPARK_DIST_CLASSPATH). The
-    # default holds the S3A jars, which are not on Spark's default classpath.
-    # With an s3a:// dir it is also set as spark.driver.extraClassPath, unless
-    # tdp-spark.customSparkConfig.properties already sets one.
-    extraClassPath: /opt/bitnami/spark/optional-jars/iceberg/*
+    # Classpath added to the History Server pod's JVMs (SPARK_DIST_CLASSPATH):
+    # the S3A jars (tdp-spark.bundledJars.s3), which are not on Spark's
+    # default classpath. The drivers get them from tdp-spark.bundledJars.
+    extraClassPath: /opt/bitnami/spark/optional-jars/iceberg/hadoop-aws-3.4.1.jar:/opt/bitnami/spark/optional-jars/iceberg/aws-sdk-bundle-2.42.14.jar
     # Secret loaded as env vars (e.g. AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY);
     # empty = spark.master.extraEnvVarsSecret, if set
     extraEnvVarsSecret: ""
@@ -479,7 +489,8 @@ TDP-Settings:
 
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

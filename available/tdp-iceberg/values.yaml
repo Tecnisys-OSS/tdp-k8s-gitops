@@ -15,11 +15,12 @@ global:
     openshift:
       adaptSecurityContext: force
 
-# Spark dependency (subchart)
-# The upstream Spark chart is configured under `spark.*`.
-# IMPORTANT: This controls the Spark master/worker Pods created by the dependency.
-# If `spark.image.*` is not set, the upstream defaults to docker.io/bitnamilegacy/spark.
+# Spark standalone cluster (subchart `spark`: one master and two workers).
+# Off by default: the maintenance jobs do not use it, each job runs Spark in
+# its own pod. Turn it on only to get a Spark cluster from this chart; for a
+# shared Spark cluster use tdp-spark.
 spark:
+  enabled: false
   # TDP platform labels, required by the TDP license. Do not change or remove.
   commonLabels:
     tecnisys.io/cluster: "tdp"
@@ -32,7 +33,7 @@ spark:
     # "tdp-dev" in production refs). Empty registry = no prefix.
     registry: ""
     repository: registry.tecnisys.com.br/tdp/images/spark
-    tag: 4.0.2-2
+    tag: 4.0.2-3
     pullPolicy: IfNotPresent
   master:
     podLabels:
@@ -48,13 +49,14 @@ maintenance:
 
   # Spark-based maintenance jobs
   spark:
-    enabled: true
 
     # CronJob container image (used by this chart's maintenance jobs).
     # NOTE: This is independent from `spark.image.*` (Spark subchart).
+    # The Iceberg, hadoop-aws and Hive Metastore jars ship in this image under
+    # /opt/bitnami/spark/optional-jars/iceberg, so the jobs download nothing.
     image:
       repository: "registry.tecnisys.com.br/tdp/images/spark"
-      tag: "4.0.2-2"
+      tag: "4.0.2-3"
       pullPolicy: IfNotPresent
     # Extra pull secrets for the maintenance CronJobs only (global.imagePullSecrets
     # above already applies to them). Names or {name: ...} maps.
@@ -69,64 +71,71 @@ maintenance:
         cpu: 2
         memory: 4Gi
 
-    # Spark configuration for maintenance
+    # Spark settings for every maintenance job, written to the jobs'
+    # spark-defaults.conf. The catalog name (spark.sql.catalog.<name>) must
+    # match maintenance.catalog.
     config:
+      # The jars bundled in maintenance.spark.image (update with its tag). Not
+      # optional-jars/iceberg/*: that directory also holds the unshaded
+      # iceberg-spark jar, which clashes with the runtime's shaded Parquet
+      # (ClassCastException on MessageType when writing).
+      "spark.driver.extraClassPath": "/opt/bitnami/spark/optional-jars/iceberg/iceberg-spark-runtime-4.0_2.13-1.10.1.jar:/opt/bitnami/spark/optional-jars/iceberg/hadoop-aws-3.4.1.jar:/opt/bitnami/spark/optional-jars/iceberg/aws-sdk-bundle-2.42.14.jar:/opt/bitnami/spark/optional-jars/iceberg/hive-metastore-4.0.0.jar"
+      "spark.executor.extraClassPath": "/opt/bitnami/spark/optional-jars/iceberg/iceberg-spark-runtime-4.0_2.13-1.10.1.jar:/opt/bitnami/spark/optional-jars/iceberg/hadoop-aws-3.4.1.jar:/opt/bitnami/spark/optional-jars/iceberg/aws-sdk-bundle-2.42.14.jar:/opt/bitnami/spark/optional-jars/iceberg/hive-metastore-4.0.0.jar"
+      "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
       "spark.sql.catalog.iceberg": "org.apache.iceberg.spark.SparkCatalog"
       "spark.sql.catalog.iceberg.type": "hive"
-      "spark.sql.catalog.iceberg.uri": "thrift://metastore.hive-metastore.svc.cluster.local:9083"
+      "spark.sql.catalog.iceberg.uri": "thrift://tdp-hive-metastore-metastore.tdp.svc.cluster.local:9083"
       "spark.sql.catalog.iceberg.warehouse": "s3a://warehouse/hive"
-      "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
-
-      # S3A endpoint for MinIO/S3.
-      # Required Secret: `s3-credentials` with keys `access-key` and `secret-key`.
-      "spark.hadoop.fs.s3a.endpoint": "http://minio.minio.svc.cluster.local:9000"
+      # S3 endpoint (Ozone S3 Gateway). The credentials come from
+      # maintenance.spark.s3Credentials.
+      "spark.hadoop.fs.s3a.endpoint": "http://tdp-ozone-s3g-rest.tdp.svc.cluster.local:9878"
       "spark.hadoop.fs.s3a.path.style.access": "true"
       "spark.hadoop.fs.s3a.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem"
+      "spark.ui.enabled": "false"
 
-  # Scheduled maintenance jobs
+    # Secret with the S3 access and secret keys, in the release namespace.
+    s3Credentials:
+      secretName: s3-credentials
+      accessKeyKey: access-key
+      secretKeyKey: secret-key
+
+  # Spark catalog the jobs maintain (spark.sql.catalog.<name> above)
+  catalog: iceberg
+
+  # Scheduled maintenance jobs. Each job processes the tables listed in
+  # `tables` ("namespace.table"); an empty list means every Iceberg table in
+  # the catalog. A job fails when any of its tables fails.
   jobs:
     # Expire old snapshots
     expireSnapshots:
       enabled: true
       schedule: "0 2 * * *"  # Daily at 2 AM
+      # Snapshots older than this are expired...
       retentionDays: 7
-      command: |
-        spark-sql --packages org.apache.iceberg:iceberg-spark-runtime-4.0_2.13:1.10.0,org.apache.hadoop:hadoop-aws:3.3.4 \
-          --conf spark.sql.catalog.iceberg=org.apache.iceberg.spark.SparkCatalog \
-          --conf spark.sql.catalog.iceberg.type=hive \
-          --conf spark.sql.catalog.iceberg.uri=thrift://metastore.hive-metastore.svc.cluster.local:9083 \
-          --conf spark.sql.catalog.iceberg.warehouse=s3a://warehouse/hive \
-          --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
-          -e "CALL iceberg.system.expire_snapshots(older_than => TIMESTAMP '$(date -d '7 days ago' '+%Y-%m-%d %H:%M:%S')');"
+      # ...but the newest retainLast snapshots of each table are always kept
+      retainLast: 1
+      tables: []
 
-    # Remove orphan files
+    # Remove files in the table location that no snapshot references
     removeOrphanFiles:
       enabled: true
       schedule: "0 3 * * 0"  # Weekly on Sunday at 3 AM
+      # Only files older than this are removed. Keep it above the longest
+      # write job, or files of a commit still in progress can be deleted.
+      # Minimum 1: Iceberg refuses a shorter interval.
       olderThanDays: 3
-      command: |
-        spark-sql --packages org.apache.iceberg:iceberg-spark-runtime-4.0_2.13:1.10.0,org.apache.hadoop:hadoop-aws:3.3.4 \
-          --conf spark.sql.catalog.iceberg=org.apache.iceberg.spark.SparkCatalog \
-          --conf spark.sql.catalog.iceberg.type=hive \
-          --conf spark.sql.catalog.iceberg.uri=thrift://metastore.hive-metastore.svc.cluster.local:9083 \
-          --conf spark.sql.catalog.iceberg.warehouse=s3a://warehouse/hive \
-          --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
-          -e "CALL iceberg.system.remove_orphan_files(older_than => TIMESTAMP '$(date -d '3 days ago' '+%Y-%m-%d %H:%M:%S')');"
+      tables: []
 
-    # Rewrite data files for optimization
+    # Rewrite (compact) small data files
     rewriteDataFiles:
       enabled: false  # Disabled by default as it's resource intensive
       schedule: "0 1 * * 6"  # Weekly on Saturday at 1 AM
-      command: |
-        spark-sql --packages org.apache.iceberg:iceberg-spark-runtime-4.0_2.13:1.10.0,org.apache.hadoop:hadoop-aws:3.3.4 \
-          --conf spark.sql.catalog.iceberg=org.apache.iceberg.spark.SparkCatalog \
-          --conf spark.sql.catalog.iceberg.type=hive \
-          --conf spark.sql.catalog.iceberg.uri=thrift://metastore.hive-metastore.svc.cluster.local:9083 \
-          --conf spark.sql.catalog.iceberg.warehouse=s3a://warehouse/hive \
-          --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
-          -e "CALL iceberg.system.rewrite_data_files(table => 'iceberg.default.your_table_name');"
+      # rewrite_data_files options, e.g. min-input-files: "5"
+      options: {}
+      tables: []
 
 # Monitoring and alerting
+# NOTE: Monitoring values are currently not rendered by templates in this chart.
 monitoring:
   enabled: true
 
@@ -153,15 +162,12 @@ serviceAccount:
 # RBAC configuration
 rbac:
   create: true
-  rules:
-    - apiGroups: [""]
-      resources: ["pods", "configmaps", "secrets"]
-      verbs: ["get", "list", "create", "update", "patch", "delete"]
-    - apiGroups: ["batch"]
-      resources: ["jobs", "cronjobs"]
-      verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # The maintenance jobs do not call the Kubernetes API; add rules here only
+  # for your own extensions.
+  rules: []
 
 # Network policies
+# NOTE: NetworkPolicy values are currently not rendered by templates in this chart.
 networkPolicy:
   enabled: false
   ingress: []
@@ -185,7 +191,8 @@ securityContext:
       - ALL
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

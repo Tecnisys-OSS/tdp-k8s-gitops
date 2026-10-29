@@ -16,8 +16,7 @@
 tdp-spark:
   # core-site.xml: S3A keeps SimpleAWSCredentialsProvider (values.yaml) and
   # Hadoop expands ${env.*} from the env vars below, in the master, worker
-  # and History Server pods and in the executors the workers start. Unlike the chart overlay's EnvironmentVariableCredentialsProvider,
-  # this does not depend on the AWS SDK version on the classpath.
+  # and History Server pods and in the executors the workers start.
   hadoopConfig:
     fs.s3a.access.key: "${env.AWS_ACCESS_KEY_ID}"
     fs.s3a.secret.key: "${env.AWS_SECRET_ACCESS_KEY}"

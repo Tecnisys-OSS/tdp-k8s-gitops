@@ -31,8 +31,10 @@ tdp-ozone:
     tecnisys.io/product: tdp-ozone
 
   # Common security context (applied to pod level)
-  # Configured to satisfy PodSecurity "restricted" profile
-  # On OpenShift with openshift.enabled=true, this is set to null
+  # Configured to satisfy PodSecurity "restricted" profile.
+  # On OpenShift, set openshift.enabled=true and securityContext.seccompProfile
+  # to null (the anyuid SCC accepts UID 1000 but no seccomp profile): see the
+  # OpenShift section of the README.
   #
   # runAsUser/runAsGroup/fsGroup are pinned to 1000 (the image's own
   # `hadoop` user — verified via `docker inspect ... --format '{{.Config.User}}'`
@@ -500,9 +502,16 @@ tdp-ozone:
 
   # Gateway API configuration for exposing Ozone UIs
   # Used when TDP-Settings.gateway.gatewayApi.enabled is true
+  # TLS is terminated on the Gateway listener (gatewayApi.gateway.listeners),
+  # not on the HTTPRoutes.
   gatewayApi:
     # Gateway reference - the Gateway resource to attach HTTPRoutes to
     gatewayClassName: ""
+    # Optional Gateway created by this chart (otherwise attach to parentRefs)
+    gateway:
+      enabled: false
+      name: ""
+      listeners: []
     # Parent Gateway references - must be configured with actual Gateway name
     # Example:
     # parentRefs:
@@ -526,11 +535,6 @@ tdp-ozone:
             backendRefs:
               - name: ""  # Will be set to {{ .Release.Name }}-s3g-rest in template
                 port: 9878
-        # Optional: TLS configuration via Gateway
-        tls:
-          certificateRefs: []
-          # - name: ozone-s3-tls
-          #   namespace: default
 
       # S3 Gateway Web UI HTTPRoute (port 19878)
       web:
@@ -545,8 +549,6 @@ tdp-ozone:
             backendRefs:
               - name: ""  # Will be set to {{ .Release.Name }}-s3g-web in template
                 port: 19878
-        tls:
-          certificateRefs: []
 
     # Ozone Manager UI HTTPRoute (port 9874)
     om:
@@ -561,8 +563,6 @@ tdp-ozone:
           backendRefs:
             - name: ""  # Will be set to {{ .Release.Name }}-om in template
               port: 9874
-      tls:
-        certificateRefs: []
 
     # Storage Container Manager UI HTTPRoute (port 9876)
     scm:
@@ -577,8 +577,6 @@ tdp-ozone:
           backendRefs:
             - name: ""  # Will be set to {{ .Release.Name }}-scm in template
               port: 9876
-      tls:
-        certificateRefs: []
 
     # Recon UI HTTPRoute (port 9888)
     recon:
@@ -593,8 +591,6 @@ tdp-ozone:
           backendRefs:
             - name: ""  # Will be set to {{ .Release.Name }}-recon in template
               port: 9888
-      tls:
-        certificateRefs: []
   # TDP-specific configurations
 TDP-Settings:
   # Gateway configuration controls which network exposure method is used
@@ -610,7 +606,8 @@ TDP-Settings:
       enabled: false
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

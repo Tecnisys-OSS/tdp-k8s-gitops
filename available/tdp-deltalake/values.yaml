@@ -15,7 +15,12 @@ global:
     openshift:
       adaptSecurityContext: force
 
+# Spark standalone cluster (subchart `spark`: one master and two workers).
+# Off by default: the maintenance jobs do not use it, each job runs Spark in
+# its own pod. Turn it on only to get a Spark cluster from this chart; for a
+# shared Spark cluster use tdp-spark.
 spark:
+  enabled: false
   # TDP platform labels, required by the TDP license. Do not change or remove.
   commonLabels:
     tecnisys.io/cluster: "tdp"
@@ -28,7 +33,7 @@ spark:
     # "tdp-dev" in production refs). Empty registry = no prefix.
     registry: ""
     repository: registry.tecnisys.com.br/tdp/images/spark
-    tag: 4.0.2-2
+    tag: 4.0.2-3
     pullPolicy: IfNotPresent
   master:
     podLabels:
@@ -44,10 +49,12 @@ maintenance:
 
   # Spark-based maintenance jobs
   spark:
-    enabled: true
+    # CronJob container image. The Delta Lake and hadoop-aws jars ship in this
+    # image under /opt/bitnami/spark/optional-jars, so the jobs download
+    # nothing.
     image:
       repository: "registry.tecnisys.com.br/tdp/images/spark"
-      tag: "4.0.2-2"
+      tag: "4.0.2-3"
       pullPolicy: IfNotPresent
     # Extra pull secrets for the maintenance CronJobs only (global.imagePullSecrets
     # above already applies to them). Names or {name: ...} maps.
@@ -62,109 +69,68 @@ maintenance:
         cpu: 2
         memory: 4Gi
 
-    # Spark configuration for Delta Lake
-    # Delta Lake 4.0.0 is compatible with Spark 4.0.0
+    # Spark settings for every maintenance job, written to the jobs'
+    # spark-defaults.conf. Tables are looked up in the Hive Metastore through
+    # spark_catalog.
     config:
+      # The jars bundled in maintenance.spark.image (update with its tag): Delta
+      # Lake plus the S3A connector of Spark 4's Hadoop (hadoop-aws 3.4.1 and
+      # the AWS SDK v2 bundle), which the image keeps in optional-jars/iceberg.
+      "spark.driver.extraClassPath": "/opt/bitnami/spark/optional-jars/delta/delta-spark_2.13-4.0.1.jar:/opt/bitnami/spark/optional-jars/delta/delta-storage-4.0.1.jar:/opt/bitnami/spark/optional-jars/iceberg/hadoop-aws-3.4.1.jar:/opt/bitnami/spark/optional-jars/iceberg/aws-sdk-bundle-2.42.14.jar"
+      "spark.executor.extraClassPath": "/opt/bitnami/spark/optional-jars/delta/delta-spark_2.13-4.0.1.jar:/opt/bitnami/spark/optional-jars/delta/delta-storage-4.0.1.jar:/opt/bitnami/spark/optional-jars/iceberg/hadoop-aws-3.4.1.jar:/opt/bitnami/spark/optional-jars/iceberg/aws-sdk-bundle-2.42.14.jar"
       "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension"
       "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog"
-      # S3A endpoint for MinIO/S3. The CronJobs read credentials from the Secret `s3-credentials`.
-      "spark.hadoop.fs.s3a.endpoint": "http://minio.minio.svc.cluster.local:9000"
+      "spark.sql.catalogImplementation": "hive"
+      "spark.hadoop.hive.metastore.uris": "thrift://tdp-hive-metastore-metastore.tdp.svc.cluster.local:9083"
+      "spark.sql.warehouse.dir": "s3a://warehouse/delta"
+      # S3 endpoint (Ozone S3 Gateway). The credentials come from
+      # maintenance.spark.s3Credentials.
+      "spark.hadoop.fs.s3a.endpoint": "http://tdp-ozone-s3g-rest.tdp.svc.cluster.local:9878"
       "spark.hadoop.fs.s3a.path.style.access": "true"
       "spark.hadoop.fs.s3a.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem"
-      # WARNING: Disables Delta retention safety checks. Use with care.
+      # Allows maintenance.jobs.vacuum.retentionHours below 168 (7 days).
+      # A short retention breaks time travel and readers of older versions.
       "spark.databricks.delta.retentionDurationCheck.enabled": "false"
+      "spark.ui.enabled": "false"
 
-  # Default Delta Lake table path (can be overridden per job)
-  # NOTE: Currently not referenced by templates; commands below are executed as-is.
-  defaultTablePath: "s3a://warehouse/delta"
+    # Secret with the S3 access and secret keys, in the release namespace.
+    s3Credentials:
+      secretName: s3-credentials
+      accessKeyKey: access-key
+      secretKeyKey: secret-key
 
-  # Scheduled maintenance jobs
+  # Scheduled maintenance jobs. Each job processes the tables listed in
+  # `tables`: "database.table" (Hive Metastore) or a table path
+  # ("s3a://warehouse/delta/my_table"). An empty list means every Delta table
+  # in the Hive Metastore. A job fails when any of its tables fails.
   jobs:
     # VACUUM - Remove old files not referenced by the transaction log
     vacuum:
       enabled: true
       schedule: "0 2 * * *"  # Daily at 2 AM
       retentionHours: 168    # 7 days (168 hours)
-      # Tables list is informational for now; templates do not iterate over it.
-      # If you need per-table execution, split into multiple jobs or template the command.
-      tables:
-        - path: "s3a://warehouse/delta/default"
-          name: "all_tables"
-      command: |
-        # NOTE: This command is executed verbatim by the CronJob.
-        # Required Secret: `s3-credentials` with keys `access-key` and `secret-key`.
-        spark-sql --packages io.delta:delta-spark_2.13:4.0.0,org.apache.hadoop:hadoop-aws:3.3.4 \
-          --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
-          --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
-          --conf spark.hadoop.fs.s3a.endpoint=http://minio.minio.svc.cluster.local:9000 \
-          --conf spark.hadoop.fs.s3a.path.style.access=true \
-          --conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem \
-          --conf spark.hadoop.fs.s3a.access.key=$S3_ACCESS_KEY \
-          --conf spark.hadoop.fs.s3a.secret.key=$S3_SECRET_KEY \
-          --conf spark.databricks.delta.retentionDurationCheck.enabled=false \
-          -e "VACUUM delta.\`s3a://warehouse/delta/default\` RETAIN 168 HOURS;"
+      tables: []
 
     # OPTIMIZE - Compact small files into larger ones
     optimize:
       enabled: true
       schedule: "0 3 * * 0"  # Weekly on Sunday at 3 AM
-      # Tables list is informational for now; templates do not iterate over it.
-      tables:
-        - path: "s3a://warehouse/delta/default"
-          name: "all_tables"
-          zOrderBy: []  # Optional Z-ORDER columns
-      command: |
-        # NOTE: This command is executed verbatim by the CronJob.
-        spark-sql --packages io.delta:delta-spark_2.13:4.0.0,org.apache.hadoop:hadoop-aws:3.3.4 \
-          --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
-          --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
-          --conf spark.hadoop.fs.s3a.endpoint=http://minio.minio.svc.cluster.local:9000 \
-          --conf spark.hadoop.fs.s3a.path.style.access=true \
-          --conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem \
-          --conf spark.hadoop.fs.s3a.access.key=$S3_ACCESS_KEY \
-          --conf spark.hadoop.fs.s3a.secret.key=$S3_SECRET_KEY \
-          -e "OPTIMIZE delta.\`s3a://warehouse/delta/default\`;"
+      tables: []
 
-    # OPTIMIZE with Z-ORDER - Optimize with data skipping
+    # OPTIMIZE with Z-ORDER - Optimize with data skipping. Needs the columns of
+    # each table, so only the tables listed here are processed, e.g.
+    #   - table: sales.orders
+    #     zOrderBy: [customer_id, order_date]
     optimizeZOrder:
-      enabled: false  # Disabled by default as it's resource intensive
+      enabled: false
       schedule: "0 1 * * 6"  # Weekly on Saturday at 1 AM
-      # Tables list is informational for now; templates do not iterate over it.
-      tables:
-        - path: "s3a://warehouse/delta/your_table"
-          name: "your_table"
-          zOrderBy: ["column1", "column2"]
-      command: |
-        # NOTE: This command is executed verbatim by the CronJob.
-        spark-sql --packages io.delta:delta-spark_2.13:4.0.0,org.apache.hadoop:hadoop-aws:3.3.4 \
-          --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
-          --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
-          --conf spark.hadoop.fs.s3a.endpoint=http://minio.minio.svc.cluster.local:9000 \
-          --conf spark.hadoop.fs.s3a.path.style.access=true \
-          --conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem \
-          --conf spark.hadoop.fs.s3a.access.key=$S3_ACCESS_KEY \
-          --conf spark.hadoop.fs.s3a.secret.key=$S3_SECRET_KEY \
-          -e "OPTIMIZE delta.\`s3a://warehouse/delta/your_table\` ZORDER BY (column1, column2);"
+      tables: []
 
     # DESCRIBE HISTORY - Log table history for auditing
     describeHistory:
       enabled: false
       schedule: "0 6 * * *"  # Daily at 6 AM
-      # Tables list is informational for now; templates do not iterate over it.
-      tables:
-        - path: "s3a://warehouse/delta/default"
-          name: "all_tables"
-      command: |
-        # NOTE: This command is executed verbatim by the CronJob.
-        spark-sql --packages io.delta:delta-spark_2.13:4.0.0,org.apache.hadoop:hadoop-aws:3.3.4 \
-          --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
-          --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
-          --conf spark.hadoop.fs.s3a.endpoint=http://minio.minio.svc.cluster.local:9000 \
-          --conf spark.hadoop.fs.s3a.path.style.access=true \
-          --conf spark.hadoop.fs.s3a.impl=org.apache.hadoop.fs.s3a.S3AFileSystem \
-          --conf spark.hadoop.fs.s3a.access.key=$S3_ACCESS_KEY \
-          --conf spark.hadoop.fs.s3a.secret.key=$S3_SECRET_KEY \
-          -e "DESCRIBE HISTORY delta.\`s3a://warehouse/delta/default\` LIMIT 100;"
+      tables: []
 
 # Monitoring and alerting
 # NOTE: Monitoring values are currently not rendered by templates in this chart.
@@ -194,13 +160,9 @@ serviceAccount:
 # RBAC configuration
 rbac:
   create: true
-  rules:
-    - apiGroups: [""]
-      resources: ["pods", "configmaps", "secrets"]
-      verbs: ["get", "list", "create", "update", "patch", "delete"]
-    - apiGroups: ["batch"]
-      resources: ["jobs", "cronjobs"]
-      verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # The maintenance jobs do not call the Kubernetes API; add rules here only
+  # for your own extensions.
+  rules: []
 
 # Network policies
 # NOTE: NetworkPolicy values are currently not rendered by templates in this chart.
@@ -230,21 +192,23 @@ securityContext:
 clusterLabel: "tdp"
 
 # =============================================================================
-# TEST MODE - Simple test without external dependencies (MinIO, etc.)
+# TEST MODE - Self-test without external dependencies (no S3, no metastore)
 # =============================================================================
-# Use this to validate Delta Lake features like time travel, VACUUM, OPTIMIZE
-# Run: helm install tdp-deltalake-test stack/charts/tdp/tdp-deltalake \
-#        --set test.enabled=true --set maintenance.enabled=false -n tdp-project
+# A Job that creates a Delta table on the pod's local disk and runs UPDATE,
+# DELETE, time travel, VACUUM and OPTIMIZE on it. Run:
+#   helm upgrade --install <release> oci://registry.tecnisys.com.br/tdp/charts/tdp-deltalake \
+#     -n <namespace> --set test.enabled=true --set maintenance.enabled=false
 # =============================================================================
 test:
   enabled: false
   command: |
     echo "=============================================="
-    echo "TDP Delta Lake Test - Spark 4.0.0 + Delta 4.0"
+    echo "TDP Delta Lake Test - Spark 4.0 + Delta 4.0"
     echo "=============================================="
     
     # Run spark-shell with Delta Lake
-    spark-shell --packages io.delta:delta-spark_2.13:4.0.0 \
+    # Delta Lake jars bundled in the image (no download)
+    spark-shell --conf "spark.driver.extraClassPath=/opt/bitnami/spark/optional-jars/delta/*" \
       --conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension \
       --conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog \
       --conf spark.databricks.delta.retentionDurationCheck.enabled=false \
@@ -323,7 +287,8 @@ test:
     SCALA_CODE
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

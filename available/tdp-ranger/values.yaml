@@ -36,31 +36,32 @@ tdp-ranger:
   postgres:
     enabled: true
 
+  # The chart grants the anyuid SCC to the Ranger ServiceAccounts by itself
+  # when the cluster is OpenShift. true forces it, for a render that cannot
+  # see the cluster's APIs.
+  openshift:
+    enabled: false
+
   ranger:
     # Admin credentials
     adminUser: "admin"
     # Required when rangerIntegrations.configJob.enabled is true.
     # Use a strong password (minimum 8 chars with uppercase, lowercase, number, and special char).
-    # This default is an example and must be changed before production use.
+    # Provisional default: change it.
     adminPassword: "ChangeMe!T3c"
     # Optional: source the admin password from an existing Secret instead of
-    # the literal above. Leave adminExistingSecret empty to keep the literal
-    # (default, unchanged behavior). Mirrors existingSecret/
-    # existingSecretPasswordKey below (used for the DB password) — the
-    # Secret must be created out-of-band by the operator (same convention as
-    # ldap.bind.passwordSecret), e.g.:
+    # the literal above (empty keeps the literal). The Secret must be created
+    # first (same convention as ldap.bind.passwordSecret), e.g.:
     #   kubectl create secret generic ranger-admin-credentials \
     #     --from-literal=password='<strong-password>' -n <namespace>
     adminExistingSecret: ""
     adminExistingSecretPasswordKey: "password"
     # Database credentials
     dbUser: "ranger"
-    # This default is an example and must be changed before production use.
-    dbPassword: "ChangeMe!T3c"  # Default value when not using an existing Secret
+    # Provisional default: change it. With the bundled PostgreSQL it is also
+    # the password of that database's root and hive roles.
+    dbPassword: "ChangeMe!T3c"
     #dbName is set to default `ranger`, cannot be modified
-    # Use secret created by db-create-job (name will be constructed in template)
-    existingSecret: "{{ .Release.Name }}-ranger-database"
-    existingSecretPasswordKey: "password"
 
     # Database configuration
     database:
@@ -75,17 +76,54 @@ tdp-ranger:
       size: "1Gi"
       storageClassName: ""
 
-  # LDAP/AD Authentication Configuration
+  # LDAP/AD Authentication Configuration. Every key below is used when
+  # enabled is true; replace the <...> placeholders with your directory's
+  # values. values-tdp-ldap.yaml is a complete example, including UserSync.
   ldap:
     enabled: false
     connection:
+      # Use ldaps:// for TLS (see tls below)
       url: "ldap://<ldap-host>:389"
+      # follow, ignore or throw
+      referral: "ignore"
     bind:
+      # Service account used to search the directory
       dn: "cn=<ldap-bind-user>,dc=<example>,dc=com"
       passwordSecret:
         name: "tdp-ranger-ldap-secret"
         key: "bind-password"
     baseDn: "dc=<example>,dc=com"
+    user:
+      searchBase: "ou=users,dc=<example>,dc=com"
+      # Decides who can log in to Ranger: any directory entry matching this
+      # filter ({0} = the login name) authenticates. Restrict it to the
+      # group(s) allowed to use Ranger. The user must also have been synced
+      # into Ranger (usersync.ldap.userSearchFilter).
+      # Active Directory: (&(objectClass=person)(sAMAccountName={0})(memberOf=CN=<group>,...))
+      searchFilter: "(&(objectClass=person)(uid={0})(memberOf=cn=<ranger-users-group>,ou=groups,dc=<example>,dc=com))"
+      # Direct-bind DN pattern, alternative to the search above (e.g. uid={0},ou=users,dc=example,dc=com)
+      dnPattern: ""
+      # sub, one or base
+      searchScope: "sub"
+      # inetOrgPerson/person for OpenLDAP, person for Active Directory
+      objectClass: "person"
+      # uid for OpenLDAP, sAMAccountName for Active Directory
+      nameAttribute: "uid"
+    group:
+      searchBase: "ou=groups,dc=<example>,dc=com"
+      # (objectClass=groupOfNames) for OpenLDAP, (objectClass=group) for Active Directory
+      searchFilter: "(objectClass=groupOfNames)"
+      searchScope: "sub"
+      # groupOfNames for OpenLDAP, group for Active Directory
+      objectClass: "groupOfNames"
+      nameAttribute: "cn"
+      memberAttribute: "member"
+    tls:
+      # Mount a truststore for ldaps:// (Secret created out-of-band)
+      enabled: false
+      truststore:
+        secretName: "tdp-ranger-ldap-certs"
+        path: "/etc/ranger/ldap-certs"
 
   # Ranger UserSync Configuration
   usersync:
@@ -97,6 +135,13 @@ tdp-ranger:
       pullPolicy: IfNotPresent
     syncSource: "unix"
     syncInterval: 360
+    # LDAP UserSync (ldap.enabled=true) requires both filters: the chart
+    # refuses to render with an empty one, which would import every user and
+    # group under ldap.user.searchBase / ldap.group.searchBase into Ranger.
+    # See values-tdp-ldap.yaml for the other usersync.ldap settings.
+    ldap:
+      userSearchFilter: ""
+      groupSearchFilter: ""
     resources:
       limits:
         cpu: 500m
@@ -354,13 +399,16 @@ rangerIntegrations:
 TDP-Settings:
 
   externalDatabase:
+    # true with tdp-ranger.postgres.enabled: false: a pre-install/pre-upgrade
+    # Job creates the Ranger database and user on the external PostgreSQL
     enabled: false
-    recreate: true
+    # true DROPS the Ranger database and user on every install AND upgrade
+    # (all policies are lost). Only for a throw-away environment.
+    recreate: false
     externalSecret:
-      # Secret name is: <releaseName>
+      # Secret name is: <releaseName> (tdp-postgresql-auth for the tdp-postgresql chart)
       # Key used by the db-create-job template: postgres-password
-      # PostgreSQL release name (defaults to "tdp-postgresql" if not specified)
-      releaseName: "tdp-postgresql"
+      releaseName: "tdp-postgresql-auth"
 
   # Gateway configuration controls which network exposure method is used
   gateway:
@@ -379,6 +427,13 @@ TDP-Settings:
 gatewayApi:
   # Gateway reference - the Gateway resource to attach HTTPRoutes to
   gatewayClassName: ""
+  # Optional Gateway created by this chart. Leave disabled to attach the
+  # HTTPRoute to an existing, shared Gateway through parentRefs. TLS
+  # certificates belong on a listener, not on the HTTPRoute.
+  gateway:
+    enabled: false
+    name: ""
+    listeners: []
   parentRefs: []
   ranger:
     enabled: true
@@ -392,8 +447,6 @@ gatewayApi:
         backendRefs:
           - name: ""
             port: 6080
-    tls:
-      certificateRefs: []
 
 # Ingress configuration for exposing Ranger Admin UI
 # Used when TDP-Settings.gateway.ingress.enabled is true
@@ -408,7 +461,8 @@ ingress:
   tls: []
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

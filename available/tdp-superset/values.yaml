@@ -29,7 +29,13 @@ tdp-superset:
   # Custom TDP image with database drivers and LDAP deps pre-installed
   image:
     repository: registry.tecnisys.com.br/tdp/images/superset
-    tag: "5.0.0-1"
+    tag: "5.0.0-2"
+    pullPolicy: IfNotPresent
+
+  # Init containers (wait-for-postgres/redis) of the web, worker, beat and init Job.
+  initImage:
+    repository: registry.tecnisys.com.br/community/images/apache/superset
+    tag: dockerize
     pullPolicy: IfNotPresent
 
   imagePullSecrets:
@@ -496,11 +502,8 @@ gatewayApi:
         backendRefs:
           - name: ""  # Will be set to the superset service name in template
             port: 8088
-    # Optional: TLS configuration via Gateway
-    tls:
-      certificateRefs: []
-      # - name: superset-tls
-      #   namespace: default
+    # TLS is terminated on the Gateway listener (gatewayApi.gateway.listeners),
+    # not on the HTTPRoute.
   
   # Storage class (use cluster default)
   storageClass: ""
@@ -517,9 +520,9 @@ TDP-Settings:
     enabled: false
     recreate: false
     externalSecret:
-      # Secret name is: <releaseName>
+      # Secret name is: <releaseName> (tdp-postgresql-auth for the tdp-postgresql chart)
       # Expected key: postgres-password (admin password to create databases)
-      releaseName: "tdp-postgresql"
+      releaseName: "tdp-postgresql-auth"
   # Gateway configuration controls which network exposure method is used.
   # Ingress and Gateway API are mutually exclusive — only one should be enabled.
   gateway:
@@ -533,7 +536,8 @@ TDP-Settings:
       enabled: false
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

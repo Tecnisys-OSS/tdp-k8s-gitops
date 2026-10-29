@@ -258,13 +258,14 @@ install_crds() {
     if kubectl get crd applications.argoproj.io &>/dev/null \
             && kubectl get crd platformlicenses.licensing.tecnisys.com.br &>/dev/null; then
         print_warning "ArgoCD and license CRDs already installed — skipping tdp-crds (upgrade if needed: helm upgrade tdp-crds ...)"
-        # Helm never upgrades CRDs. Without status.capacity in the schema the API
-        # server drops the operator's worker-node count (no UNDER_LICENSED alert).
-        local capacity_type
-        capacity_type=$(kubectl get crd platformlicenses.licensing.tecnisys.com.br -o \
-            jsonpath='{.spec.versions[?(@.name=="v1alpha1")].schema.openAPIV3Schema.properties.status.properties.capacity.type}' 2>/dev/null || true)
-        if [ "$capacity_type" != "object" ]; then
-            print_warning "The PlatformLicense CRD predates worker-node capacity (Helm never upgrades CRDs). Update it:"
+        # Helm never upgrades CRDs. Without status.capacity / status.clusterId in
+        # the schema the API server drops the operator's worker-node count (no
+        # UNDER_LICENSED alert) and the cluster ID.
+        local status_fields
+        status_fields=$(kubectl get crd platformlicenses.licensing.tecnisys.com.br -o \
+            jsonpath='{.spec.versions[?(@.name=="v1alpha1")].schema.openAPIV3Schema.properties.status.properties.capacity.type}/{.spec.versions[?(@.name=="v1alpha1")].schema.openAPIV3Schema.properties.status.properties.clusterId.type}' 2>/dev/null || true)
+        if [ "$status_fields" != "object/string" ]; then
+            print_warning "The PlatformLicense CRD is outdated (Helm never upgrades CRDs). Update it:"
             print_warning "  helm pull oci://${HELM_CHART_REPO_URL}/tdp-crds --version ${HELM_CHART_VERSION} --untar --untardir /tmp/tdp-crds"
             print_warning "  kubectl apply --server-side --force-conflicts -f /tmp/tdp-crds/tdp-crds/crds/tdp-crds-license/"
         fi
@@ -291,8 +292,8 @@ install_crds() {
 
 # Install tdp-license-operator and the license. tdp-argo and every TDP
 # component chart refuse to install without them (templates/tdp-license-check.yaml).
-# Same steps as scripts/tdp-license-install.sh in the tdp-k8s repository, which
-# does this for a stack installed with Helm instead of this kit.
+# The tdp-license chart README points here for every install, also for a
+# stack installed with Helm instead of this kit.
 install_license() {
     print_info "=== Installing the license (tdp-license-operator) ==="
     local ns="${TDP_LICENSE_NAMESPACE}"
@@ -361,6 +362,8 @@ install_license() {
         exit 1
     fi
     print_info "  ✓ secret $ns/tecnisys-license-lease"
+    # A lease is issued for one cluster: this is the ID to send Tecnisys
+    print_info "  Cluster ID: $(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}' 2>/dev/null)"
 
     # Whole-platform licensing: one LicensePolicy + PlatformLicense pair with
     # product "*" governs every tecnisys.io/licensed=true workload in the

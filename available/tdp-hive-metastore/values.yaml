@@ -74,7 +74,7 @@ tdp-hive-metastore:
   # Define the type of metastore storage: 'file' or 's3'.
   metastore:
     # Chart and image ship together: this chart requires 4.0.0-2+.
-    image: registry.tecnisys.com.br/tdp/images/hive-metastore:4.0.0-2
+    image: registry.tecnisys.com.br/tdp/images/hive-metastore:4.0.0-3
     type: file
 
     # Number of metastore replicas (also used by the connection-pool guard).
@@ -142,10 +142,11 @@ TDP-Settings:
     # Secret containing the superuser password used by the db-create/db-check jobs.
     # Expected key: postgres-password
     externalSecret:
-      releaseName: "tdp-postgresql-project"
+      releaseName: "tdp-postgresql-auth"
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

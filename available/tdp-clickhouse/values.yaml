@@ -45,9 +45,10 @@ tdp-clickhouse:
 
     # Default user configuration
     defaultUser:
-      # Do not store real credentials in this repository.
-      # Set a strong password via a private override values file when needed.
-      password: ""
+      # Provisional password, the same default used across the TDP charts.
+      # Change it before using the cluster for anything but tests (set it in
+      # your own values file or use password_secret_name).
+      password: "ChangeMe!T3c"
 
     # ClickHouse server logging level
     configuration:
@@ -56,10 +57,11 @@ tdp-clickhouse:
 
     # TDP user configuration (optional)
     # When enabled, this chart creates a Secret `tdp-clickhouse-tdp-user` and runs a post-install/upgrade Job
-    # to apply grants. This is intended for platform integrations.
+    # that creates the `tdpuser` user (any host) with this password and grants it full privileges.
+    # This is intended for platform integrations. Provisional password: change it.
     tdpUser:
       enabled: false
-      password: ""
+      password: "ChangeMe!T3c"
 
     # LDAP role initialization (optional)
     # Uncomment to auto-create the LDAP role (no database/grants are created).
@@ -259,9 +261,16 @@ TDP-Settings:
 
 # Gateway API configuration for exposing ClickHouse HTTP UI
 # Used when TDP-Settings.gateway.gatewayApi.enabled is true
+# TLS is terminated on the Gateway listener (gatewayApi.gateway.listeners),
+# not on the HTTPRoute.
 gatewayApi:
   # Gateway reference - the Gateway resource to attach HTTPRoutes to
   gatewayClassName: ""
+  # Optional Gateway created by this chart (otherwise attach to parentRefs)
+  gateway:
+    enabled: false
+    name: ""
+    listeners: []
   parentRefs: []
   clickhouse:
     enabled: true
@@ -275,8 +284,6 @@ gatewayApi:
         backendRefs:
           - name: ""
             port: 8123
-    tls:
-      certificateRefs: []
 
 # Ingress configuration for exposing ClickHouse HTTP UI
 # Used when TDP-Settings.gateway.ingress.enabled is true
@@ -291,7 +298,8 @@ ingress:
   tls: []
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

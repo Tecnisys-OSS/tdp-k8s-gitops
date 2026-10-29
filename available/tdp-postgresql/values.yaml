@@ -86,13 +86,21 @@ tdp-postgresql:
   # Enable the volume permissions init container.
   volumePermissions:
     enabled: false
+    # Init container that fixes the data volume ownership, when enabled.
+    # Host and project in one string (the release pipeline rewrites it);
+    # empty registry = no prefix.
+    image:
+      registry: ""
+      repository: registry.tecnisys.com.br/community/images/bitnamilegacy/os-shell
+      tag: 12-debian-12-r49
 
   # Prometheus metrics exporter.
   metrics:
     enabled: false
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

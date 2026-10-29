@@ -59,7 +59,7 @@ tdp-gitops/
 | Registry account | A user or robot account on `registry.tecnisys.com.br`, used for the charts and for the private images |
 | Git server | An empty repository that ArgoCD can reach, and a token for it |
 | Cluster classes | An IngressClass and a StorageClass, or cluster defaults for both |
-| TDP license | Two files from Tecnisys: the trusted public keys (`keys.json`) and the signed lease (`lease.json`). ArgoCD and every TDP component refuse to install without a VALID license; `deploy.sh --install` installs it first (see Step 3) |
+| TDP license | Two files from Tecnisys: the trusted public keys (`keys.json`) and the signed lease (`lease.json`). A lease is issued for one cluster: send Tecnisys the cluster ID, `kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`. ArgoCD and every TDP component refuse to install without a VALID license; `deploy.sh --install` installs it first (see Step 3) |
 | Installed by the cluster administrator | `tdp-operator` (Kafka and ClickHouse operators), via `helm install`, outside this GitOps flow. Like every TDP chart, it needs the license installed first |
 
 ---
@@ -97,7 +97,7 @@ cp variables.env variables.env.local
 | `TDP_PROJECT_NAMESPACE` | `tdp` | Where the component Applications live |
 | `TDP_APPLICATIONS` | `argo-gitops-tdp` | Name of the App of Apps |
 | `GIT_REPO_URL`, `GIT_REPO_USER`, `GIT_REPO_TOKEN_OR_PASS` | your repository | The repository ArgoCD watches |
-| `HELM_CHART_REPO_URL`, `HELM_CHART_VERSION` | `registry.tecnisys.com.br/tdp/charts`, `3.0.2` | Where the charts come from |
+| `HELM_CHART_REPO_URL`, `HELM_CHART_VERSION` | `registry.tecnisys.com.br/tdp/charts`, `3.0.3` | Where the charts come from |
 | `KUBERNETES_SERVER` | `https://kubernetes.default.svc` | Destination cluster (in-cluster by default) |
 | `TECNISYS_HELM_REGISTRY_USER`, `TECNISYS_HELM_REGISTRY_TOKEN` | `'robot$tdp+pull'` | Chart pulls (ArgoCD) and image pulls (`tdp-registry` secret) |
 | `TDP_DOMAIN` | `example.com` | Ingress/Gateway API hosts: `airflow.example.com`, … (default `tdp.local`; `-d` overrides it) |
@@ -346,7 +346,7 @@ The script:
 | Add a component | Render it (Step 6), commit and push |
 | Remove a component | Delete `current/<component>/` and push: ArgoCD prunes the Application and runs its cleanup hooks |
 | Rotate registry credentials | Update `variables.env.local`, then `./deploy.sh -c -v variables.env.local --force` |
-| Renew the license | Replace the file `TDP_LICENSE_FILE` points to (and `TDP_LICENSE_PUBLIC_KEYS_FILE`, if Tecnisys sent new keys), then `./deploy.sh --license -v variables.env.local`. Workloads stopped by an expired license come back on their own |
+| Renew the license | Ask Tecnisys for a new lease for the same cluster ID (`kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`; a new cluster needs a new lease). Replace the file `TDP_LICENSE_FILE` points to (and `TDP_LICENSE_PUBLIC_KEYS_FILE`, if Tecnisys sent new keys), then `./deploy.sh --license -v variables.env.local`. Workloads stopped by an expired license come back on their own |
 
 Upgrading the chart version:
 

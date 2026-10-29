@@ -100,10 +100,12 @@ tdp-jupyter:
         password: "ChangeMe!T3c"  # Change for production!
       KubeSpawner:
         # Default image with Spark pre-installed
-        image_spec: "registry.tecnisys.com.br/tdp/images/jupyter/jupyter:4.5.6-2"
+        image_spec: "registry.tecnisys.com.br/tdp/images/jupyter:4.5.6-3"
       Spawner:
         debug: false  # Enable for debugging
         http_timeout: 30 # Increase timeout from default 30s to 60s for notebook startup
+        # The first spawn on a node pulls the multi-GB notebook image
+        start_timeout: 900
 
     extraConfig:
       # Dynamic naming: pod names and spark configmap follow the Helm release name
@@ -187,7 +189,7 @@ tdp-jupyter:
                 init_containers = list(c.KubeSpawner.init_containers or [])
                 init_containers.append({
                     "name": "openshift-passwd-bootstrap",
-                    "image": "busybox:1.36",
+                    "image": "registry.tecnisys.com.br/community/images/busybox:1.36",
                     "command": [
                         "/bin/sh",
                         "-c",
@@ -302,11 +304,13 @@ tdp-jupyter:
     uid: null
     fsGid: null
     allowPrivilegeEscalation: false
-    
+    # ServiceAccount of the single-user servers, created by this chart.
+    serviceAccountName: tdp-jupyter-singleuser
+
     # Container image configuration
     image:
       name: registry.tecnisys.com.br/tdp/images/jupyter
-      tag: 4.5.6-2
+      tag: 4.5.6-3
       pullPolicy: IfNotPresent  # Use Always for updates
     # Cloud metadata security
     cloudMetadata:
@@ -612,7 +616,7 @@ TDP-Settings:
     recreate: false
     # Uncomment when using external PostgreSQL
     # externalSecret:
-    #   releaseName: "tdp-postgresql-project"
+    #   releaseName: "tdp-postgresql-auth"
   
 # Gateway configuration controls which network exposure method is used
   gateway:
@@ -660,7 +664,8 @@ ingress:
 
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

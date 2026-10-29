@@ -61,13 +61,23 @@ global:
 
 # OpenShift-specific configuration
 openshift:
-  # Set to true on OpenShift to automatically configure the anyuid SCC for ingestion jobs
-  # This creates a RoleBinding that adds service accounts to the anyuid SCC
+  # The chart grants the anyuid SCC to the ServiceAccounts that need it
+  # (ingestion jobs, OpenSearch) by itself when the cluster is OpenShift.
+  # true forces it, for a render that cannot see the cluster's APIs.
   enabled: false
 
 # Enable/disable OpenMetadata deployment
 tdp-openmetadata:
   enabled: true
+
+  # OpenMetadata stores openmetadata.config.authentication and .authorizer in
+  # its database on first start and ignores them afterwards. true: before
+  # every server start the stored copy is deleted, so the server stores these
+  # values again and changes here take effect on the next rollout; settings
+  # changed in the OpenMetadata UI or with openmetadata-ops.sh are reverted.
+  # false: OpenMetadata's own behaviour (README, "Changing authentication
+  # after the first install").
+  syncSecurityConfigFromValues: true
 
   # Resource names are derived from Helm release name by default.
   fullnameOverride: ""
@@ -197,7 +207,10 @@ tdp-openmetadata:
           rbac:
             enabled: true
 
-      # Authentication configuration
+      # Authentication configuration. For LDAP, set provider: ldap and an
+      # ldapConfiguration block as in the README section "LDAP Authentication".
+      # Changes reach an existing installation only with
+      # syncSecurityConfigFromValues: true (above).
       authentication:
         enabled: true
         provider: "basic"
@@ -314,6 +327,38 @@ tdp-openmetadata:
           echo "ERROR: Timed out waiting for ${DB_HOST}:${DB_PORT} (tdp-openmetadata.openmetadata.config.database)"
           exit 1
 
+    # The server creates its search indexes at startup; if OpenSearch is not
+    # up yet it skips them, and later writes create indexes without the
+    # OpenMetadata mappings (search then fails). Wait for the cluster health.
+    - name: wait-for-search
+      image: "registry.tecnisys.com.br/community/images/openmetadata/server:1.12.4"
+      imagePullPolicy: IfNotPresent
+      envFrom:
+        - secretRef:
+            name: '{{ include "OpenMetadata.fullname" . }}-search-secret'
+      command:
+        - /bin/bash
+        - -c
+        - |
+          HOST="${ELASTICSEARCH_HOST//\"/}"; PORT="${ELASTICSEARCH_PORT//\"/}"; SCHEME="${ELASTICSEARCH_SCHEME//\"/}"
+          echo "Waiting for the search cluster at ${SCHEME}://${HOST}:${PORT}..."
+          for i in $(seq 1 120); do
+            if exec 3<>"/dev/tcp/${HOST}/${PORT}" 2>/dev/null; then
+              if [ "${SCHEME}" != "http" ]; then
+                exec 3>&-; echo "${HOST}:${PORT} is reachable"; exit 0
+              fi
+              printf 'GET /_cluster/health HTTP/1.0\r\nHost: %s\r\n\r\n' "${HOST}" >&3
+              RESP=$(cat <&3); exec 3>&-
+              if echo "${RESP}" | grep -qE '"status" *: *"(green|yellow)"'; then
+                echo "Search cluster is ready"; exit 0
+              fi
+            fi
+            echo "Attempt ${i}/120: search cluster not ready yet. Waiting 5s..."
+            sleep 5
+          done
+          echo "ERROR: Timed out waiting for ${HOST}:${PORT} (tdp-openmetadata.openmetadata.config.elasticsearch)"
+          exit 1
+
   # Security context
   podSecurityContext: {}
   securityContext: {}
@@ -336,12 +381,6 @@ tdp-openmetadata:
   # Affinity
   affinity: {}
   
-# Feature toggles
-ldap:
-  enabled: false
-  # When enabling LDAP, include the overlay file values-tdp-ldap.yaml with the
-  # concrete configuration (server URL, bind DN, truststore paths, etc).
-
 # Bundled dependencies configuration (MySQL, OpenSearch)
 # All passwords are AUTO-GENERATED on first install and persisted via secrets.
 # On subsequent helm upgrades the existing passwords are reused (lookup).
@@ -391,6 +430,11 @@ openmetadata-dependencies:
     enabled: false
   opensearch:
     fullnameOverride: "tdp-openmetadata-opensearch"
+    # Init container that fixes the data volume ownership: the multi-arch
+    # busybox the other TDP charts use (the vendored default is busybox:latest).
+    persistence:
+      image: registry.tecnisys.com.br/community/images/busybox
+      imageTag: "1.36"
     rbac:
       create: true
     # TDP platform labels, required by the TDP license. Do not change or remove.
@@ -429,9 +473,8 @@ datasourcesIntegration:
   
   # OpenMetadata API connection
   openmetadata:
-    # apiEndpoint is automatically constructed as:
-    # http://<release-name>.<namespace>.svc.cluster.local:8585/api
-    # You don't need to configure this manually
+    # Empty: http://<OpenMetadata Service>.<namespace>.svc.cluster.local:8585/api,
+    # the Service of this release. Set it only for another OpenMetadata.
     apiEndpoint: ""
     auth:
       provider: "basic"
@@ -503,9 +546,16 @@ datasourcesIntegration:
 
 # Gateway API configuration for exposing OpenMetadata UI
 # Used when TDP-Settings.gateway.gatewayApi.enabled is true
+# TLS is terminated on the Gateway listener (gatewayApi.gateway.listeners),
+# not on the HTTPRoute.
 gatewayApi:
   # Gateway reference - the Gateway resource to attach HTTPRoutes to
   gatewayClassName: ""
+  # Optional Gateway created by this chart (otherwise attach to parentRefs)
+  gateway:
+    enabled: false
+    name: ""
+    listeners: []
   # Parent Gateway references - must be configured with actual Gateway name
   # Example:
   # parentRefs:
@@ -527,11 +577,6 @@ gatewayApi:
         backendRefs:
           - name: ""  # Will be set to the openmetadata service name in template
             port: 8585
-    # Optional: TLS configuration via Gateway
-    tls:
-      certificateRefs: []
-      # - name: openmetadata-tls
-      #   namespace: default
 
 # TDP-specific configurations
 TDP-Settings:
@@ -548,7 +593,8 @@ TDP-Settings:
       enabled: false
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

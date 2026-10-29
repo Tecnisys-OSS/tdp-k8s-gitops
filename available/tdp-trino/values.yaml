@@ -151,6 +151,12 @@ tdp-trino:
         mountPath: /data/trino
     additionalConfigFiles: {}
     additionalJVMConfig: []
+    # JVM heap: about 75% of the memory limit above. The vendored chart's
+    # default (8G) is larger than the 4Gi limit, so the pod is OOMKilled once
+    # the heap grows. Keep it in step when changing resources.limits.memory.
+    # Below a heap of about 1.5G, lower config.query.maxMemoryPerNode (1GB) too.
+    jvm:
+      maxHeapSize: "3G"
 
   worker:
     labels:
@@ -173,6 +179,12 @@ tdp-trino:
       - name: data-volume
         mountPath: /data/trino
     additionalJVMConfig: []
+    # JVM heap: about 75% of the memory limit above. The vendored chart's
+    # default (8G) is larger than the 4Gi limit, so the pod is OOMKilled once
+    # the heap grows. Keep it in step when changing resources.limits.memory.
+    # Below a heap of about 1.5G, lower config.query.maxMemoryPerNode (1GB) too.
+    jvm:
+      maxHeapSize: "3G"
 
     # Spread workers evenly across nodes (at most 1 worker of difference
     # between any two nodes). ScheduleAnyway: never leaves a worker Pending
@@ -281,11 +293,8 @@ gatewayApi:
         backendRefs:
           - name: ""  # Will be set to the trino service name in template
             port: 8080
-    # Optional: TLS configuration via Gateway
-    tls:
-      certificateRefs: []
-      # - name: trino-tls
-      #   namespace: default
+    # TLS is terminated on the Gateway listener (gatewayApi.gateway.listeners),
+    # not on the HTTPRoute.
 
 # Ingress configuration for exposing Trino
 # Used when TDP-Settings.gateway.ingress.enabled is true
@@ -298,10 +307,8 @@ ingress:
     - trino.${TDP_DOMAIN}
   tls: []
 
-# LDAP authentication configuration
-# Set enabled: true and use values-tdp-ldap.yaml to enable LDAP authentication
-ldap:
-  enabled: false
+# LDAP authentication: set tdp-trino.server.config (HTTPS + PASSWORD) and the
+# coordinator password-authenticator.properties, see README.md "LDAP Authentication".
 
 # TDP-specific configurations
 TDP-Settings:
@@ -318,7 +325,8 @@ TDP-Settings:
       enabled: false
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

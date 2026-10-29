@@ -79,7 +79,10 @@ security:
           repository: registry.tecnisys.com.br/tdp/images/kafka
           tag: 0.48.0-kafka-4.1.0-ranger
           pullPolicy: IfNotPresent
-        imagePullSecrets: []
+        # The Ranger-enabled broker image is private: same pull secret as the
+        # other TDP images.
+        imagePullSecrets:
+          - name: tdp-registry
         config:
           createConfigMap: true
           existingConfigMap: ""
@@ -431,7 +434,16 @@ kafkaConnects:
           logMiningStrategy: "online_catalog"
 # Gateway API configuration for exposing Kafka UI
 # Used when TDP-Settings.gateway.gatewayApi.enabled is true
+# TLS is terminated on the Gateway listener (gatewayApi.gateway.listeners),
+# not on the HTTPRoute.
 gatewayApi:
+  # GatewayClass of the chart's own Gateway (gateway.enabled=true only)
+  gatewayClassName: ""
+  # Optional Gateway created by this chart (otherwise attach to parentRefs)
+  gateway:
+    enabled: false
+    name: ""
+    listeners: []
   parentRefs: []
   kafkaUi:
     enabled: true
@@ -445,8 +457,6 @@ gatewayApi:
         backendRefs:
           - name: ""
             port: 80
-    tls:
-      certificateRefs: []
 
 # Ingress configuration for exposing Kafka UI
 # Used when TDP-Settings.gateway.ingress.enabled is true
@@ -474,7 +484,8 @@ TDP-Settings:
       enabled: false
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""

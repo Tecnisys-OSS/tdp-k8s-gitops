@@ -66,7 +66,7 @@ tdp-airflow:
 
   # Default airflow repository/tag
   defaultAirflowRepository: registry.tecnisys.com.br/tdp/images/airflow
-  defaultAirflowTag: "3.0.2-0"
+  defaultAirflowTag: "3.0.2-1"
   defaultAirflowDigest: ~
   airflowVersion: "3.0.2"
 
@@ -149,20 +149,27 @@ tdp-airflow:
       from flask_appbuilder.security.manager import AUTH_LDAP
 
       AUTH_TYPE = AUTH_LDAP
-      # LDAP server endpoint.
+      # LDAP server endpoint. Use "ldaps://<LDAP_HOST>:636" for LDAP over TLS.
       AUTH_LDAP_SERVER = "ldap://<LDAP_HOST>:389"
-      # Set to True when using LDAPS and providing the CA bundle.
+      # True only for STARTTLS on an ldap:// endpoint. Keep False for ldaps://
+      # (the URL scheme already negotiates TLS) and for plain LDAP.
       AUTH_LDAP_USE_TLS = False
-      # CA bundle for LDAPS/STARTTLS. Without this, enabling AUTH_LDAP_USE_TLS
-      # fails the TLS handshake (SERVER_DOWN) even though the bundle already
-      # ships in the image. Override via LDAP_TLS_CACERTFILE if a different
-      # (e.g. internal) CA is needed.
+      # CA bundle used to verify the server certificate on ldaps:// and STARTTLS.
+      # Keep it: the image has no /etc/ldap/ldap.conf, so without this the bind
+      # fails with SERVER_DOWN even when the certificate is valid. For an internal
+      # CA, mount its bundle and point LDAP_TLS_CACERTFILE at it.
       AUTH_LDAP_TLS_CACERTFILE = os.environ.get("LDAP_TLS_CACERTFILE", "/etc/ssl/certs/ca-certificates.crt")
       # Bind DN used to search users.
       AUTH_LDAP_BIND_USER = "uid=<BIND_USER>,cn=users,cn=accounts,dc=example,dc=com"
       AUTH_LDAP_BIND_PASSWORD = os.environ.get("LDAP_BIND_PASSWORD", "")
       # Search base for users.
       AUTH_LDAP_SEARCH = "cn=users,cn=accounts,dc=example,dc=com"
+      # Only directory entries matching this filter can log in. Without it, every
+      # account under AUTH_LDAP_SEARCH authenticates and, with
+      # AUTH_USER_REGISTRATION, gets an Airflow user on first login. Set it to the
+      # group allowed to use Airflow (memberOf is maintained by FreeIPA and AD;
+      # OpenLDAP needs the memberof overlay).
+      AUTH_LDAP_SEARCH_FILTER = "(memberOf=cn=<AIRFLOW_USERS_GROUP>,cn=groups,cn=accounts,dc=example,dc=com)"
       # Field used as username.
       AUTH_LDAP_UID_FIELD = "uid"
       # User profile fields.
@@ -598,12 +605,18 @@ TDP-Settings:
     recreate: false
 
     externalSecret:
-      # Release name of the external PostgreSQL Secret containing "postgres-password".
-      releaseName: "<tdp-postgresql-release>"
+      # Secret holding the PostgreSQL admin password (key "postgres-password").
+      # tdp-postgresql-auth for the tdp-postgresql chart.
+      releaseName: "tdp-postgresql-auth"
 
 # Gateway API configuration for exposing Airflow UI
 # Used when TDP-Settings.gateway.gatewayApi.enabled is true
 gatewayApi:
+  # Optional Gateway created by this chart (otherwise attach to parentRefs)
+  gateway:
+    enabled: false
+    name: ""
+    listeners: []
   # Gateway reference - the Gateway resource to attach HTTPRoutes to
   gatewayClassName: ""
   parentRefs: []
@@ -619,8 +632,8 @@ gatewayApi:
         backendRefs:
           - name: ""
             port: 8080
-    tls:
-      certificateRefs: []
+    # TLS is terminated on the Gateway listener (gatewayApi.gateway.listeners),
+    # not on the HTTPRoute.
 
 # Ingress configuration for exposing Airflow UI
 # Used when TDP-Settings.gateway.ingress.enabled is true
@@ -635,7 +648,8 @@ ingress:
   tls: []
 
 # Install-time license check: installation fails unless a valid TDP license is
-# installed (scripts/tdp-license-install.sh or deploy.sh --install).
+# installed (tdp-license chart README, or ./deploy.sh --license from
+# https://github.com/Tecnisys-OSS/tdp-k8s-gitops).
 licenseCheck:
   # Product the license must cover. Empty means the chart name.
   product: ""
