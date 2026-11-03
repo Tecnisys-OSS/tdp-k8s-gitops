@@ -67,16 +67,16 @@ tdp-ozone:
   # "SIMPLE authentication method not support[ed]" — on every released
   # Ozone version, this is architectural, not a version quirk). Real
   # Kerberos, scoped to an internal KDC serving only this chart's own
-  # daemons, is layered on via a separate overlay file,
-  # values-tdp-kerberos.yaml — NOT via editing this list directly, because
-  # a values.yaml list can't conditionally omit its own items based on
-  # another flag (Helm parses values.yaml as fixed data before any `tpl`
-  # templating runs; only individual string VALUES inside an
+  # daemons, is layered on via your own values file (the README section
+  # "Quick Start (S3 Authentication)", step 1) — NOT via editing this list
+  # directly, because a values.yaml list can't conditionally omit its own
+  # items based on another flag (Helm parses values.yaml as fixed data
+  # before any `tpl` templating runs; only individual string VALUES inside an
   # already-parsed list get re-templated later, so "kerberos.enabled"
   # can gate scalar values here but not the presence of whole list
-  # entries). See values-tdp-kerberos.yaml and templates/kdc-*.yaml,
-  # kerberos.* below (used by this chart's own KDC templates), and
-  # S3-SECURITY.md for the full mechanism.
+  # entries). See kerberos.* below (used by this chart's own KDC templates)
+  # and the README sections "Quick Start (S3 Authentication)" and
+  # "Kerberos (optional)" for the full mechanism.
   env: []
   # Common envFrom items to set up environment variables (templated)
   envFrom: []
@@ -84,10 +84,11 @@ tdp-ozone:
   # Internal, private-only Kerberos KDC for this chart's own daemons
   # (om/scm/datanode/s3g/recon) — NOT integrated with any real
   # organizational AD/Kerberos. Ships disabled: apply
-  # -f values-tdp-kerberos.yaml alongside this file to turn it on (that
-  # overlay sets kerberos.enabled: true AND supplies the env/filesFrom
-  # entries the vendored om/scm/datanode/s3g/recon templates need — see
-  # the comment on env above for why those can't live here).
+  # -f with the Kerberos values file of the README's "Quick Start (S3
+  # Authentication)", step 1, to turn it on (that file sets
+  # kerberos.enabled: true AND supplies the env/filesFrom entries the
+  # vendored om/scm/datanode/s3g/recon templates need — see the
+  # comment on env above for why those can't live here).
   kerberos:
     enabled: false
     # Private realm name for the internal KDC. Not a real domain —
@@ -162,7 +163,15 @@ tdp-ozone:
     # Additional Datanode envFrom items to set up environment variables (templated)
     envFrom: []
     # Datanode resource requests and limits
-    resources: {}
+    # Without a memory limit the JVM sizes its heap from the node's memory and the
+    # pod is the first one evicted under memory pressure. The heap defaults to 25%
+    # of the limit; set OZONE_HEAPSIZE_MAX in env to change it.
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        memory: 2Gi
     # Constrain Datanode pods to nodes with specific node labels
     nodeSelector: {}
     # Constrain Datanode pods to nodes by affinity/anti-affinity rules.
@@ -231,7 +240,15 @@ tdp-ozone:
     # Additional Ozone Manager envFrom items to set up environment variables (templated)
     envFrom: []
     # Ozone Manager resource requests and limits
-    resources: {}
+    # Without a memory limit the JVM sizes its heap from the node's memory and the
+    # pod is the first one evicted under memory pressure. The heap defaults to 25%
+    # of the limit; set OZONE_HEAPSIZE_MAX in env to change it.
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        memory: 2Gi
     # Constrain Ozone Manager pods to nodes with specific node labels
     nodeSelector: {}
     # Constrain Ozone Manager pods to nodes by affinity/anti-affinity rules.
@@ -290,7 +307,15 @@ tdp-ozone:
     # Additional S3 Gateway envFrom items to set up environment variables (templated)
     envFrom: []
     # S3 Gateway resource requests and limits
-    resources: {}
+    # Without a memory limit the JVM sizes its heap from the node's memory and the
+    # pod is the first one evicted under memory pressure. The heap defaults to 25%
+    # of the limit; set OZONE_HEAPSIZE_MAX in env to change it.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
     # Constrain S3 Gateway pods to nodes with specific node labels
     nodeSelector: {}
     # Constrain S3 Gateway pods to nodes by affinity/anti-affinity rules
@@ -360,7 +385,15 @@ tdp-ozone:
     # Additional Storage Container Manager envFrom items to set up environment variables (templated)
     envFrom: []
     # Storage Container Manager resource requests and limits
-    resources: {}
+    # Without a memory limit the JVM sizes its heap from the node's memory and the
+    # pod is the first one evicted under memory pressure. The heap defaults to 25%
+    # of the limit; set OZONE_HEAPSIZE_MAX in env to change it.
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        memory: 2Gi
     # Constrain Storage Container Manager pods to nodes with specific node labels
     nodeSelector: {}
     # Constrain Storage Container Manager pods to nodes by affinity/anti-affinity rules.
@@ -604,6 +637,14 @@ TDP-Settings:
     # Note: Gateway API and Ingress are mutually exclusive - only one should be enabled
     gatewayApi:
       enabled: false
+
+# Post-delete hook that removes the ConfigMap "<release>-ozone", which the
+# bundled ozone chart keeps on helm uninstall.
+cleanup:
+  enabled: true
+  image: registry.tecnisys.com.br/community/images/bitnamilegacy/kubectl:latest
+  imagePullSecrets:
+    - name: tdp-registry
 
 # Install-time license check: installation fails unless a valid TDP license is
 # installed (tdp-license chart README, or ./deploy.sh --license from

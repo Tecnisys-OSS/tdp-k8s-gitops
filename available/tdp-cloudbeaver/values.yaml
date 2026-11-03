@@ -133,8 +133,8 @@ tdp-cloudbeaver:
   # cloudbeaver.conf and an authConfigurations block is injected into
   # .cloudbeaver.auto.conf so CloudBeaver picks it up on first start.
   #
-  # Enable via values-tdp-ldap.yaml overlay:
-  #   helm upgrade --install <release> <chart> -n <ns> -f values.yaml -f values-tdp-ldap.yaml
+  # Enable it in your own values file (see the README section "LDAP
+  # Authentication Configuration") and pass it with -f <your-values>.yaml.
   ldap:
     enabled: false
     server:
@@ -219,11 +219,23 @@ tdp-cloudbeaver:
       data:
         password: ""
 
-  # Extra volumes for configurations
+  # Extra volumes for configurations. cloudbeaver.conf is staged: the
+  # initContainer copies it into processed-conf, replacing the LDAP bind
+  # password placeholder with the Secret set in ldap.bind.passwordSecretName
+  # (optional: without LDAP the Secret need not exist).
   extraVolumes:
-    - name: cloudbeaver-conf
+    - name: cloudbeaver-conf-template
       configMap:
         name: '{{ .Release.Name }}-cloudbeaver-conf'
+    - name: processed-conf
+      emptyDir: {}
+    - name: ldap-bind-secret
+      secret:
+        secretName: '{{ .Values.ldap.bind.passwordSecretName | default "tdp-cloudbeaver-ldap-bind" }}'
+        optional: true
+        items:
+          - key: '{{ .Values.ldap.bind.passwordSecretKey | default "password" }}'
+            path: password
     - name: initial-data
       configMap:
         name: tdp-cloudbeaver-initial-data
@@ -232,7 +244,7 @@ tdp-cloudbeaver:
         name: tdp-cloudbeaver-data-sources
 
   extraVolumeMounts:
-    - name: cloudbeaver-conf
+    - name: processed-conf
       mountPath: /opt/cloudbeaver/conf/cloudbeaver.conf
       subPath: cloudbeaver.conf
       readOnly: true
@@ -245,7 +257,8 @@ tdp-cloudbeaver:
       subPath: data-sources.json
       readOnly: true
 
-  # InitContainer to sync configurations into the workspace
+  # InitContainer: prepares cloudbeaver.conf and syncs configurations into
+  # the workspace
   initContainers:
     - name: sync-workspace-config
       image: registry.tecnisys.com.br/community/images/busybox:1.36
@@ -270,6 +283,25 @@ tdp-cloudbeaver:
           fi
 
           # ------------------------------------------------------------------
+          # cloudbeaver.conf: put the LDAP bind password (if the Secret is
+          # mounted) in place of __LDAP_BIND_PASSWORD__, escaped for the JSON
+          # string and for sed.
+          # ------------------------------------------------------------------
+          PWD_FILE=/opt/cloudbeaver/secrets/ldap-bind/password
+          BIND_PWD=""
+          if [ -f "$PWD_FILE" ]; then
+            BIND_PWD=$(sed -e 's/[\\"]/\\&/g' "$PWD_FILE")
+          elif grep -q __LDAP_BIND_PASSWORD__ /opt/cloudbeaver/config-template/cloudbeaver.conf; then
+            echo "LDAP is enabled but the bind password Secret is not mounted (ldap.bind.passwordSecretName)." >&2
+            exit 1
+          fi
+          SED_PWD=$(printf '%s' "$BIND_PWD" | sed -e 's/[|&\\]/\\&/g')
+          sed "s|__LDAP_BIND_PASSWORD__|${SED_PWD}|g" \
+            /opt/cloudbeaver/config-template/cloudbeaver.conf \
+            > /opt/cloudbeaver/processed-conf/cloudbeaver.conf
+          chmod 644 /opt/cloudbeaver/processed-conf/cloudbeaver.conf
+
+          # ------------------------------------------------------------------
           # Copy data-sources.json into workspace (first run only)
           # ------------------------------------------------------------------
           TARGET=/opt/cloudbeaver/workspace/GlobalConfiguration/.dbeaver/data-sources.json
@@ -286,6 +318,13 @@ tdp-cloudbeaver:
       volumeMounts:
         - name: data
           mountPath: /opt/cloudbeaver/workspace
+        - name: cloudbeaver-conf-template
+          mountPath: /opt/cloudbeaver/config-template
+        - name: ldap-bind-secret
+          mountPath: /opt/cloudbeaver/secrets/ldap-bind
+          readOnly: true
+        - name: processed-conf
+          mountPath: /opt/cloudbeaver/processed-conf
         - name: data-sources
           mountPath: /opt/cloudbeaver/bootstrap
 

@@ -72,7 +72,7 @@ tdp-superset:
 # supersetNode.connections.db_host / db_pass accordingly.
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # LDAP Integration: To enable LDAP authentication:
-  # 1. Set tdp-superset.ldap.enabled=true below (or via values-tdp-ldap.yaml)
+  # 1. Set tdp-superset.ldap.enabled=true below (in your own values file)
   # 2. Fill in the LDAP placeholders (server URL, bind user, search base, etc.)
   # 3. Uncomment the LDAP env vars section below
   # 4. Create the secret:
@@ -301,8 +301,8 @@ tdp-superset:
   # AUTH_TYPE is set at Helm render time from tdp-superset.ldap.enabled
   # (mirrors tdp-airflow.ldap.apiServerConfig's own pattern) — otherwise
   # AUTH_DB (default Superset behavior).
-  # To enable LDAP, layer values-tdp-ldap.yaml on top of this file:
-  #   helm upgrade ... -f values.yaml -f values-tdp-ldap.yaml
+  # To enable LDAP, set it in your own values file (README section "LDAP
+  # Authentication (optional)") and pass it with -f <your-values>.yaml.
   configOverrides:
     ldap_config: |
       {{- if .Values.ldap.enabled }}

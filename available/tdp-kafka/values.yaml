@@ -19,8 +19,8 @@
 # ==============================================================================
 
 # Disabled by default: the Strimzi Operator is now a single, cluster-wide
-# shared instance installed once via `tdp-operator`
-# (stack/charts/tdp/tdp-operator) — see that chart's README for why.
+# shared instance installed once via the `tdp-operator` chart — see that
+# chart's README for why.
 # Bundling one operator copy per tdp-kafka release (one per namespace/
 # cluster, the normal TDP layout) meant N cluster-wide-RBAC,
 # watch-all-namespaces operators (this chart's own upstream default:
@@ -215,13 +215,9 @@ kafka-ui:
     tecnisys.io/product: tdp-kafka
 
   # kafka-ui's own config source is yamlApplicationConfigConfigMap below;
-  # yamlApplicationConfig must stay null so it doesn't also render (see the
-  # fix + comment on kafka-ui's own default in
-  # stack/charts/upstream/kafka/kafka-ui/values.yaml — its default used to
-  # be a live, non-empty example config, which meant this field was truthy
-  # no matter what a consumer chart set it to, so both this and the
-  # ConfigMap source rendered a volumeMount at the same /kafka-ui/
-  # mountPath and every install failed).
+  # yamlApplicationConfig must stay null so it doesn't also render: if both
+  # were set, both would mount a volume at the same /kafka-ui/ mountPath and
+  # the install would fail.
   yamlApplicationConfig: null
   yamlApplicationConfigConfigMap:
     name: tdp-kafka-ui-config
@@ -247,7 +243,8 @@ kafka-ui:
     # =====================================================
     # LDAP / Active Directory Authentication
     # Disabled by default (auth.type: LOGIN_FORM above).
-    # To enable it, see stack/charts/tdp/tdp-kafka/values-tdp-ldap.yaml
+    # To enable it, see the README section "Kafka UI LDAP / Active Directory
+    # Authentication".
     # =====================================================
 
     management:

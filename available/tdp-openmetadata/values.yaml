@@ -223,8 +223,11 @@ tdp-openmetadata:
         enabled: true
         className: "org.openmetadata.service.security.DefaultAuthorizer"
         containerRequestFilter: "org.openmetadata.service.security.JwtFilter"
+        # "user:password": the password is set only when the user is first
+        # created (basic auth). Provisional default: change it after the first
+        # login, and keep datasourcesIntegration.openmetadata.auth in sync.
         initialAdmins:
-        - "admin"
+        - "admin:ChangeMe!T3c"
         principalDomain: "open-metadata.org"
 
   # Image configuration
@@ -300,8 +303,7 @@ tdp-openmetadata:
   # MySQL or an external PostgreSQL with no edits here. It never skips on a
   # DNS lookup, so a wildcard DNS record can't make it wait for a removed Service.
   # Set preMigrateInitContainers: [] to drop it. The {{ include }} below
-  # works because the vendored chart renders this list through tpl (TDP patch,
-  # see stack/charts/upstream/openmetadata/DEVNOTES.md).
+  # works because the bundled openmetadata chart renders this list through tpl.
   preMigrateInitContainers:
     - name: wait-for-database
       image: "registry.tecnisys.com.br/community/images/openmetadata/server:1.12.4"
@@ -479,7 +481,7 @@ datasourcesIntegration:
     auth:
       provider: "basic"
       username: "admin@open-metadata.org"
-      password: "admin"
+      password: "ChangeMe!T3c"
       passwordSecret:
         enabled: false
         name: ""
@@ -494,11 +496,13 @@ datasourcesIntegration:
     connection:
       host: "<clickhouse-service>.<namespace>.svc.cluster.local"
       port: 8123
+      # Optional: only this database is cataloged (empty: all databases).
       database: ""
       username: "<username>"
       passwordSecret:
         name: ""
         key: "password"
+      # "http" (port 8123), "https" (8443) or "native" (9000).
       scheme: "http"
   trino:
     enabled: false
@@ -511,7 +515,12 @@ datasourcesIntegration:
       catalog: ""
       databaseSchema: ""
       username: "<username>"
+      # Optional: a plain password, or passwordSecret (recommended).
       password: ""
+      passwordSecret:
+        enabled: false
+        name: ""
+        key: "password"
       scheme: "http"
   superset:
     enabled: false
@@ -521,11 +530,13 @@ datasourcesIntegration:
     connection:
       hostPort: "http://<superset-service>.<namespace>.svc.cluster.local:8088"
       username: "<username>"
+      # Plain password, or passwordSecret (recommended); one of the two is
+      # required when superset.enabled.
       password: ""
       passwordSecret:
         enabled: false
         name: ""
-        key: ""
+        key: "password"
       provider: "db"
       verifySSL: "no-ssl"
   airflow:
@@ -533,9 +544,21 @@ datasourcesIntegration:
     serviceName: "tdp-airflow"
     displayName: "TDP Airflow"
     description: "Apache Airflow pipeline service"
+    # Registered through the Airflow 3 REST API (the tdp-airflow api-server),
+    # with Basic Auth of an Airflow user that can read DAGs and runs.
     connection:
-      hostPort: "http://<airflow-service>.<namespace>.svc.cluster.local:8080"
+      hostPort: "http://<airflow-release>-api-server.<namespace>.svc.cluster.local:8080"
       numberOfStatus: 10
+      apiVersion: "v2"
+      verifySSL: false
+      username: "admin"
+      # Plain password, or passwordSecret (recommended) with the Airflow
+      # user's password; one of the two is required when airflow.enabled.
+      password: ""
+      passwordSecret:
+        enabled: false
+        name: ""
+        key: "password"
   kafka:
     enabled: false
     serviceName: "tdp-kafka"

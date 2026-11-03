@@ -78,7 +78,8 @@ tdp-ranger:
 
   # LDAP/AD Authentication Configuration. Every key below is used when
   # enabled is true; replace the <...> placeholders with your directory's
-  # values. values-tdp-ldap.yaml is a complete example, including UserSync.
+  # values. The README section "LDAP / Active Directory Authentication" has a
+  # complete example, including UserSync.
   ldap:
     enabled: false
     connection:
@@ -119,10 +120,12 @@ tdp-ranger:
       nameAttribute: "cn"
       memberAttribute: "member"
     tls:
-      # Mount a truststore for ldaps:// (Secret created out-of-band)
+      # ldaps://: trust the CA certificate(s) in the Secret below (PEM) in
+      # addition to the Java default CAs, in Ranger Admin and UserSync.
       enabled: false
       truststore:
         secretName: "tdp-ranger-ldap-certs"
+        key: "truststore.pem"
         path: "/etc/ranger/ldap-certs"
 
   # Ranger UserSync Configuration
@@ -130,7 +133,6 @@ tdp-ranger:
     enabled: false
     image:
       repository: "registry.tecnisys.com.br/tdp/images/ranger-usersync"
-      # 2.7.0-0 is the published tag (2.7.0 was never pushed, in /tdp-dev or /tdp).
       tag: "2.7.0-0"
       pullPolicy: IfNotPresent
     syncSource: "unix"
@@ -138,7 +140,8 @@ tdp-ranger:
     # LDAP UserSync (ldap.enabled=true) requires both filters: the chart
     # refuses to render with an empty one, which would import every user and
     # group under ldap.user.searchBase / ldap.group.searchBase into Ranger.
-    # See values-tdp-ldap.yaml for the other usersync.ldap settings.
+    # See the README LDAP / Active Directory section for the other
+    # usersync.ldap settings.
     ldap:
       userSearchFilter: ""
       groupSearchFilter: ""

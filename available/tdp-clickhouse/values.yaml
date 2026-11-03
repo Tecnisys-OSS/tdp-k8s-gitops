@@ -102,8 +102,6 @@ tdp-clickhouse:
     #         <port>389</port>
     #         <auth_dn_prefix>uid=</auth_dn_prefix>
     #         <auth_dn_suffix>,cn=users,cn=accounts,dc=example,dc=com</auth_dn_suffix>
-    #         <base_dn><BASE_DN></base_dn>
-    #         <user_filter>(uid={user})</user_filter>
     #         <enable_tls>0</enable_tls>
     #       </tdp_ldap>
     #     </ldap_servers>
@@ -202,8 +200,8 @@ tdp-clickhouse:
     #     replica: '{replica}'
 
   # Disabled by default: the Altinity Operator is now a single, cluster-wide
-  # shared instance installed once via `tdp-operator`
-  # (stack/charts/tdp/tdp-operator) — see that chart's README for why.
+  # shared instance installed once via the `tdp-operator` chart — see that
+  # chart's README for why.
   # Bundling one operator copy per tdp-clickhouse release (one per
   # namespace/cluster, the normal TDP layout) meant N cluster-wide-RBAC,
   # watch-all-namespaces operators ran concurrently and fought over the

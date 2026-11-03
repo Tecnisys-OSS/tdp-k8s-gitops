@@ -43,13 +43,10 @@ tdp-jupyter:
   #    kubectl create secret generic tdp-jupyter-ldap-bind \
   #      --from-literal=LDAP_BIND_PASSWORD='<password>' -n <namespace>
   #
-  # 2. Deploy with LDAP overlay:
-  #    helm upgrade --install tdp-jupyter stack/charts/tdp/tdp-jupyter \
-  #      -n tdp-project \
-  #      -f stack/charts/tdp/tdp-jupyter/values.yaml \
-  #      -f stack/charts/tdp/tdp-jupyter/values-tdp-ldap.yaml
-  #
-  # The values-tdp-ldap.yaml file contains all LDAP-specific configuration.
+  # 2. Put the LDAP settings in your own values file and install with it
+  #    (see the README section "Optional: LDAP Authentication"):
+  #    helm upgrade --install tdp-jupyter oci://registry.tecnisys.com.br/tdp/charts/tdp-jupyter \
+  #      -n <namespace> -f <your-values>.yaml
   # ===========================================================================
 
   # JupyterHub configuration
@@ -104,8 +101,6 @@ tdp-jupyter:
       Spawner:
         debug: false  # Enable for debugging
         http_timeout: 30 # Increase timeout from default 30s to 60s for notebook startup
-        # The first spawn on a node pulls the multi-GB notebook image
-        start_timeout: 900
 
     extraConfig:
       # Dynamic naming: pod names and spark configmap follow the Helm release name
@@ -306,6 +301,9 @@ tdp-jupyter:
     allowPrivilegeEscalation: false
     # ServiceAccount of the single-user servers, created by this chart.
     serviceAccountName: tdp-jupyter-singleuser
+    # Seconds a notebook server may take to start. The first start on a node
+    # pulls the multi-GB notebook image (see TDP-Settings.imagePuller).
+    startTimeout: 1800
 
     # Container image configuration
     image:
@@ -611,6 +609,14 @@ global:
 
 # TDP platform configurations
 TDP-Settings:
+  # Pre-pulls the notebook image (tdp-jupyter.singleuser.image) on every node
+  # that can run notebooks, so the first login does not wait for the image
+  # download. nodeSelector and tolerations should match where notebooks run.
+  imagePuller:
+    enabled: true
+    pauseImage: registry.tecnisys.com.br/community/images/pause:3.10
+    nodeSelector: {}
+    tolerations: []
   externalDatabase:
     enabled: false  # Set to true when using external PostgreSQL
     recreate: false
