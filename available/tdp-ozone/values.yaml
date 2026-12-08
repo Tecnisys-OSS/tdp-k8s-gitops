@@ -77,7 +77,11 @@ tdp-ozone:
   # entries). See kerberos.* below (used by this chart's own KDC templates)
   # and the README sections "Quick Start (S3 Authentication)" and
   # "Kerberos (optional)" for the full mechanism.
-  env: []
+  env:
+    # -XX:-UseBASE64Intrinsics works around CVE-2026-114938 (JDK Base64
+    # decoder) until the Ozone image ships a fixed JDK.
+    - name: JAVA_TOOL_OPTIONS
+      value: "-XX:-UseBASE64Intrinsics"
   # Common envFrom items to set up environment variables (templated)
   envFrom: []
 

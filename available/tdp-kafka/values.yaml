@@ -31,6 +31,11 @@
 # anywhere else in the cluster.
 strimzi-kafka-operator:
   enabled: false
+  # -XX:-UseBASE64Intrinsics works around CVE-2026-114938 (JDK Base64 decoder)
+  # until the Strimzi operator image ships a fixed JDK.
+  extraEnvs:
+    - name: JAVA_TOOL_OPTIONS
+      value: "-XX:-UseBASE64Intrinsics"
   # TDP platform labels, required by the TDP license. Do not change or remove.
   commonLabels:
     tecnisys.io/licensed: "true"
@@ -77,7 +82,7 @@ security:
       plugin:
         image:
           repository: registry.tecnisys.com.br/tdp/images/kafka
-          tag: 0.48.0-kafka-4.1.0-ranger
+          tag: 0.48.0-kafka-4.1.0-ranger-1
           pullPolicy: IfNotPresent
         # The Ranger-enabled broker image is private: same pull secret as the
         # other TDP images.
@@ -115,6 +120,14 @@ config:
 
 entityOperator:
   enabled: true
+
+# Extra JVM options (Strimzi jvmOptions format) for the Kafka nodes, the entity
+# operator and every Kafka Connect cluster. -XX:-UseBASE64Intrinsics works
+# around CVE-2026-114938 (JDK Base64 decoder) until the Strimzi images ship a
+# fixed JDK. A KafkaNodePool's own jvmOptions would replace these.
+jvmOptions:
+  "-XX":
+    UseBASE64Intrinsics: "false"
 
 nodePool:
   name: brokers
@@ -204,6 +217,11 @@ tdp-kafka:
 kafka-ui:
   name: kafka-ui
   enabled: true
+
+  image:
+    registry: registry.tecnisys.com.br
+    repository: community/images/kafbat/kafka-ui
+    tag: v1.5.1
 
   # TDP platform labels, required by the TDP license. Do not change or remove.
   labels:

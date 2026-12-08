@@ -97,7 +97,7 @@ cp variables.env variables.env.local
 | `TDP_PROJECT_NAMESPACE` | `tdp` | Where the component Applications live |
 | `TDP_APPLICATIONS` | `argo-gitops-tdp` | Name of the App of Apps |
 | `GIT_REPO_URL`, `GIT_REPO_USER`, `GIT_REPO_TOKEN_OR_PASS` | your repository | The repository ArgoCD watches |
-| `HELM_CHART_REPO_URL`, `HELM_CHART_VERSION` | `registry.tecnisys.com.br/tdp/charts`, `3.0.3` | Where the charts come from |
+| `HELM_CHART_REPO_URL`, `HELM_CHART_VERSION` | `registry.tecnisys.com.br/tdp/charts`, `3.0.4` | Where the charts come from |
 | `KUBERNETES_SERVER` | `https://kubernetes.default.svc` | Destination cluster (in-cluster by default) |
 | `TECNISYS_HELM_REGISTRY_USER`, `TECNISYS_HELM_REGISTRY_TOKEN` | `'robot$tdp+pull'` | Chart pulls (ArgoCD) and image pulls (`tdp-registry` secret) |
 | `TDP_DOMAIN` | `example.com` | Ingress/Gateway API hosts: `airflow.example.com`, … (default `tdp.local`; `-d` overrides it) |

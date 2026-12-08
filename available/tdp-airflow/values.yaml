@@ -66,7 +66,7 @@ tdp-airflow:
 
   # Default airflow repository/tag
   defaultAirflowRepository: registry.tecnisys.com.br/tdp/images/airflow
-  defaultAirflowTag: "3.0.2-1"
+  defaultAirflowTag: "3.0.2-2"
   defaultAirflowDigest: ~
   airflowVersion: "3.0.2"
 

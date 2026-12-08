@@ -74,7 +74,7 @@ tdp-hive-metastore:
   # Define the type of metastore storage: 'file' or 's3'.
   metastore:
     # Chart and image ship together: this chart requires 4.0.0-2+.
-    image: registry.tecnisys.com.br/tdp/images/hive-metastore:4.0.0-3
+    image: registry.tecnisys.com.br/tdp/images/hive-metastore:4.0.0-4
     type: file
 
     # Number of metastore replicas (also used by the connection-pool guard).

@@ -163,7 +163,7 @@ tdp-openmetadata:
           namespace: ""
           className: "org.openmetadata.service.clients.pipeline.k8s.K8sPipelineClient"
           # Container image for ingestion jobs (from private registry)
-          ingestionImage: "registry.tecnisys.com.br/community/images/openmetadata/ingestion-base:1.12.4"
+          ingestionImage: "registry.tecnisys.com.br/community/images/openmetadata/ingestion-base:1.12.15"
           imagePullPolicy: "IfNotPresent"
           # Service account name for ingestion jobs (auto-created via RBAC template)
           serviceAccountName: "openmetadata-ingestion"
@@ -233,7 +233,7 @@ tdp-openmetadata:
   # Image configuration
   image:
     repository: registry.tecnisys.com.br/community/images/openmetadata/server
-    tag: "1.12.4"
+    tag: "1.12.15"
     pullPolicy: "IfNotPresent"
 
   # Service configuration
@@ -306,7 +306,7 @@ tdp-openmetadata:
   # works because the bundled openmetadata chart renders this list through tpl.
   preMigrateInitContainers:
     - name: wait-for-database
-      image: "registry.tecnisys.com.br/community/images/openmetadata/server:1.12.4"
+      image: "registry.tecnisys.com.br/community/images/openmetadata/server:1.12.15"
       imagePullPolicy: IfNotPresent
       envFrom:
         - secretRef:
@@ -333,7 +333,7 @@ tdp-openmetadata:
     # up yet it skips them, and later writes create indexes without the
     # OpenMetadata mappings (search then fails). Wait for the cluster health.
     - name: wait-for-search
-      image: "registry.tecnisys.com.br/community/images/openmetadata/server:1.12.4"
+      image: "registry.tecnisys.com.br/community/images/openmetadata/server:1.12.15"
       imagePullPolicy: IfNotPresent
       envFrom:
         - secretRef:
@@ -432,6 +432,10 @@ openmetadata-dependencies:
     enabled: false
   opensearch:
     fullnameOverride: "tdp-openmetadata-opensearch"
+    # Heap as in the vendored default. -XX:-UseBASE64Intrinsics works around
+    # CVE-2026-114938 (JDK Base64 decoder) until the OpenSearch image ships a
+    # fixed JDK. Keep it when changing the heap.
+    opensearchJavaOpts: "-Xmx1g -Xms1g -XX:-UseBASE64Intrinsics"
     # Init container that fixes the data volume ownership: the multi-arch
     # busybox the other TDP charts use (the vendored default is busybox:latest).
     persistence:
@@ -458,7 +462,7 @@ datasourcesIntegration:
     name: "register-datasources"
     image:
       repository: "registry.tecnisys.com.br/community/images/openmetadata/ingestion"
-      tag: "1.12.4"
+      tag: "1.12.15"
       pullPolicy: "IfNotPresent"
     backoffLimit: 3
     ttlSecondsAfterFinished: 300

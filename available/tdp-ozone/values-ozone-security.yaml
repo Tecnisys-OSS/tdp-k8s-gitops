@@ -59,6 +59,10 @@ tdp-ozone:
     # image's launch wrapper forwards into the JVM's own command line.
     - name: OZONE_OPTS
       value: "-Djava.security.krb5.conf={{ .Values.configuration.dir }}/krb5.conf"
+    # -XX:-UseBASE64Intrinsics works around CVE-2026-114938 (JDK Base64
+    # decoder) until the Ozone image ships a fixed JDK.
+    - name: JAVA_TOOL_OPTIONS
+      value: "-XX:-UseBASE64Intrinsics"
     # Every principal declared here, not just in each component's own
     # .env block — verified live that this is required, not optional:
     # when a client (e.g. datanode/recon connecting to SCM) does SASL

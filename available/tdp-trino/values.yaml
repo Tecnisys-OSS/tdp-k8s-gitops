@@ -150,7 +150,11 @@ tdp-trino:
       - name: data-volume
         mountPath: /data/trino
     additionalConfigFiles: {}
-    additionalJVMConfig: []
+    # -XX:-UseBASE64Intrinsics works around CVE-2026-114938 (JDK Base64
+    # decoder) until the Trino image ships a fixed JDK. Keep it in any
+    # override of this list.
+    additionalJVMConfig:
+      - "-XX:-UseBASE64Intrinsics"
     # JVM heap: about 75% of the memory limit above. The vendored chart's
     # default (8G) is larger than the 4Gi limit, so the pod is OOMKilled once
     # the heap grows. Keep it in step when changing resources.limits.memory.
@@ -178,7 +182,11 @@ tdp-trino:
     additionalVolumeMounts:
       - name: data-volume
         mountPath: /data/trino
-    additionalJVMConfig: []
+    # -XX:-UseBASE64Intrinsics works around CVE-2026-114938 (JDK Base64
+    # decoder) until the Trino image ships a fixed JDK. Keep it in any
+    # override of this list.
+    additionalJVMConfig:
+      - "-XX:-UseBASE64Intrinsics"
     # JVM heap: about 75% of the memory limit above. The vendored chart's
     # default (8G) is larger than the 4Gi limit, so the pod is OOMKilled once
     # the heap grows. Keep it in step when changing resources.limits.memory.

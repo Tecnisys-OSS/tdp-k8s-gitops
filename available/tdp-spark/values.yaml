@@ -219,7 +219,7 @@ spark:
     # (for a local mirror). Empty registry = no prefix.
     registry: ""
     repository: registry.tecnisys.com.br/tdp/images/spark
-    tag: 4.0.2-3
+    tag: 4.0.2-4
     pullPolicy: IfNotPresent
     pullSecrets:
       - tdp-registry

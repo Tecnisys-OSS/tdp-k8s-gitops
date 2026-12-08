@@ -123,7 +123,12 @@ tdp-cloudbeaver:
     supportsCustomConnections: false
 
   # Extra environment variables (if needed)
-  extraEnvVars: []
+  # -XX:-UseBASE64Intrinsics works around CVE-2026-114938 (JDK Base64 decoder)
+  # until the CloudBeaver image ships a fixed JDK. Keep it in any override of
+  # this list.
+  extraEnvVars:
+    - name: JAVA_TOOL_OPTIONS
+      value: "-XX:-UseBASE64Intrinsics"
   
   # =============================================================================
   # LDAP AUTHENTICATION CONFIGURATION (disabled by default)

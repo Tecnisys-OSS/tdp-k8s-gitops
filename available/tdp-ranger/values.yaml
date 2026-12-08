@@ -23,6 +23,13 @@ tdp-ranger:
   imagePullSecrets:
     - name: tdp-registry
 
+  # -XX:-UseBASE64Intrinsics works around CVE-2026-114938 (JDK Base64 decoder)
+  # until the ranger-zk image ships a fixed JDK.
+  zk:
+    env:
+      - name: JAVA_TOOL_OPTIONS
+        value: "-XX:-UseBASE64Intrinsics"
+
   # Optional mounts for external integration assets, such as a dedicated
   # Ranger client keystore/truststore used to call NiFi over SSL. Wired into
   # ranger-deployment.yaml's initContainers/volumes/volumeMounts (main Ranger
